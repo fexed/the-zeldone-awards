@@ -1,0 +1,16 @@
+{
+  "name": "the-zeldone-awards",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A little awards night for your favourite games.",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "jose": "^5.10.0"
+  }
+}

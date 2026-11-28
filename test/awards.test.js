@@ -1,0 +1,131 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const { SignJWT } = require('jose');
+
+async function setup(t) {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'zeldone-test-'));
+  process.env.AWARDS_DATA_FILE = path.join(directory, 'awards.json');
+  delete require.cache[require.resolve('../server')];
+  const { createServer } = require('../server');
+  const { privateKey, publicKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const otherKey = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey;
+  const jwk = { ...publicKey.export({ format: 'jwk' }), alg: 'RS256', use: 'sig', kid: 'test-key' };
+  const codes = new Map();
+  const origin = 'http://localhost:3000';
+  const providerFetch = async (url, options) => {
+    if (url.endsWith('/.well-known/jwks.json')) return { ok: true, json: async () => ({ keys: [jwk] }) };
+    assert.equal(url, 'https://oauth.telegram.org/token');
+    const request = new URLSearchParams(options.body);
+    const entry = codes.get(request.get('code'));
+    assert.ok(entry);
+    assert.equal(crypto.createHash('sha256').update(request.get('code_verifier')).digest('base64url'), entry.challenge);
+    assert.equal(request.get('redirect_uri'), `${origin}/auth/telegram/callback`);
+    const now = Math.floor(Date.now() / 1000);
+    const jwt = await new SignJWT({ id: entry.id, name: entry.name, nonce: entry.badNonce ? 'wrong' : entry.nonce })
+      .setProtectedHeader({ alg: 'RS256', kid: 'test-key' }).setIssuer(entry.badIssuer ? 'https://other.example' : 'https://oauth.telegram.org')
+      .setAudience(entry.badAudience ? 'wrong' : '12345').setSubject(`account-${entry.id}`).setIssuedAt(now)
+      .setExpirationTime(entry.expired ? now - 60 : now + 600).sign(entry.badSignature ? otherKey : privateKey);
+    return { ok: true, json: async () => ({ id_token: jwt }) };
+  };
+  const server = createServer({ auth: { origin, clientId: '12345', clientSecret: 'test-secret', organizerIds: '1', fetch: providerFetch } });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(async () => { await new Promise(resolve => server.close(resolve)); fs.rmSync(directory, { recursive: true, force: true }); });
+  const base = `http://127.0.0.1:${server.address().port}`;
+  async function login(id, options = {}) {
+    const start = await fetch(`${base}/auth/telegram`, { redirect: 'manual' });
+    const url = new URL(start.headers.get('location'));
+    assert.equal(url.origin, 'https://oauth.telegram.org');
+    assert.equal(url.searchParams.get('code_challenge_method'), 'S256');
+    const cookie = start.headers.get('set-cookie').match(/zeldone_login=[^;]+/)[0];
+    const code = crypto.randomUUID();
+    codes.set(code, { id, name: `Player ${id}`, nonce: url.searchParams.get('nonce'), challenge: url.searchParams.get('code_challenge'), ...options });
+    const state = options.badState ? 'wrong' : url.searchParams.get('state');
+    const callback = await fetch(`${base}/auth/telegram/callback?code=${code}&state=${state}`, { redirect: 'manual', headers: { Cookie: cookie } });
+    const setCookie = callback.headers.get('set-cookie') || '';
+    return { location: callback.headers.get('location'), cookie: setCookie.match(/zeldone_session=[^;]+/)?.[0], loginCookie: cookie, state, code };
+  }
+  async function get(url, cookie) {
+    const response = await fetch(base + url, { headers: cookie ? { Cookie: cookie } : {} });
+    return { status: response.status, body: await response.json() };
+  }
+  async function post(url, body, cookie, requestOrigin = origin) {
+    const headers = { 'Content-Type': 'application/json', Origin: requestOrigin };
+    if (cookie) headers.Cookie = cookie;
+    const response = await fetch(base + url, { method: 'POST', headers, body: JSON.stringify(body) });
+    return { status: response.status, body: await response.json() };
+  }
+  return { base, login, get, post, directory };
+}
+
+test('Telegram identity controls nominations, votes and organizer access', async t => {
+  const { base, login, get, post } = await setup(t);
+  const category = 'game-of-the-year';
+  const organizer = (await login(1)).cookie;
+  const alice = (await login(2)).cookie;
+  const aliceSecondSession = (await login(2)).cookie;
+  const bob = (await login(3)).cookie;
+  assert.ok(organizer && alice && aliceSecondSession && bob);
+  const logo = await fetch(`${base}/zeldone-logo.png`);
+  assert.equal(logo.headers.get('content-type'), 'image/png');
+  assert.ok((await logo.arrayBuffer()).byteLength > 0);
+  assert.equal((await post('/api/proposal', { category, title: 'Alpha' })).status, 401);
+  assert.equal((await post('/api/phase', { phase: 'vote' }, alice)).status, 403);
+  assert.equal((await post('/api/phase', { phase: 'vote' }, organizer, 'https://attacker.example')).status, 403);
+  assert.equal((await post('/api/proposal', { category, title: 'Alpha', member: 'somebody-else' }, alice)).status, 200);
+  assert.equal((await post('/api/proposal', { category, title: 'Beta' }, bob)).status, 200);
+  assert.equal((await post('/api/proposal', { category: 'narrative', title: 'Story A' }, alice)).status, 200);
+  assert.equal((await post('/api/proposal', { category: 'narrative', title: 'Story B' }, bob)).status, 200);
+  assert.equal((await get('/api/state?member=somebody-else', alice)).body.categories[0].proposal, 'Alpha');
+  assert.equal((await post('/api/phase', { phase: 'vote' }, organizer)).status, 200);
+  assert.equal((await post('/api/vote', { category, title: 'not nominated' }, alice)).status, 400);
+  assert.equal((await post('/api/vote', { category, title: 'Beta', member: 'forged' }, alice)).status, 200);
+  assert.equal((await post('/api/vote', { category, title: 'Alpha', member: 'different-forgery' }, aliceSecondSession)).status, 200);
+  assert.equal((await post('/api/vote', { category, title: 'Beta' }, bob)).status, 200);
+  assert.equal((await post('/api/vote', { category: 'narrative', title: 'Story A' }, alice)).status, 200);
+  assert.equal((await get('/api/state', alice)).body.categories[0].vote, 'Alpha');
+  assert.equal((await post('/api/phase', { phase: 'presentation' }, organizer)).status, 200);
+  assert.deepEqual((await post('/api/reveal', { category: 'narrative', stage: 'finalists' })).body, { finalists: ['Story A', 'Story B'] });
+  assert.deepEqual((await post('/api/reveal', { category, stage: 'finalists' })).body, { finalists: ['Alpha', 'Beta'] });
+  assert.deepEqual((await post('/api/reveal', { category, stage: 'winner' })).body.winners, [
+    { title: 'Alpha', votes: 1, percentage: 50, rank: 1 },
+    { title: 'Beta', votes: 1, percentage: 50, rank: 1 }
+  ]);
+  assert.equal((await post('/api/vote', { category, title: 'Beta' }, alice)).status, 400);
+  assert.equal((await post('/api/logout', {}, alice)).status, 200);
+  assert.equal((await get('/api/state', alice)).body.auth.user, null);
+});
+
+test('login rejects invalid state, nonce, audience and expired tokens', async t => {
+  const { base, login, get } = await setup(t);
+  for (const option of ['badState', 'badNonce', 'badAudience', 'badIssuer', 'badSignature', 'expired']) {
+    const result = await login(2, { [option]: true });
+    assert.equal(result.location, '/?login=failed', option);
+    assert.equal(result.cookie, undefined, option);
+  }
+  const success = await login(2);
+  assert.equal(success.location, '/');
+  assert.equal((await get('/api/state', success.cookie)).body.auth.user.id, '2');
+  const replay = await fetch(`${base}/auth/telegram/callback?code=${success.code}&state=${success.state}`, {
+    redirect: 'manual', headers: { Cookie: success.loginCookie }
+  });
+  assert.equal(replay.headers.get('location'), '/?login=failed');
+  assert.equal((await get('/api/state', `${success.cookie}tampered`)).body.auth.user, null);
+});
+
+test('legacy unauthenticated records are not counted as candidates or votes', async t => {
+  const { directory, login, post, get } = await setup(t);
+  fs.writeFileSync(path.join(directory, 'awards.json'), JSON.stringify({
+    phase: 'proposal', proposals: { 'game-of-the-year': { 'member:fake': 'Old game' } },
+    votes: { 'game-of-the-year': { 'member:fake': 'Old game' } }
+  }));
+  const organizer = (await login(1)).cookie;
+  await post('/api/proposal', { category: 'game-of-the-year', title: 'New game' }, organizer);
+  await post('/api/phase', { phase: 'vote' }, organizer);
+  assert.deepEqual((await get('/api/state')).body.categories[0].candidates, ['New game']);
+  await post('/api/phase', { phase: 'presentation' }, organizer);
+  assert.deepEqual((await post('/api/reveal', { category: 'game-of-the-year', stage: 'winner' })).body.winners, []);
+});

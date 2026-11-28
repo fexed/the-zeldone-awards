@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#079df2">
+  <title>The Zeldone Awards</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <div class="page-shell">
+    <header class="site-header">
+      <a class="brand" href="/" aria-label="The Zeldone Awards home">
+        <img src="/zeldone-logo.png" alt="">
+        <span>The Zeldone <strong>Awards</strong></span>
+      </a>
+      <nav class="edition-nav" aria-label="Editions">
+        <button type="button" id="current-edition" aria-current="page">Current edition</button>
+        <button type="button" id="archive-edition">2025 results</button>
+      </nav>
+    </header>
+    <main id="app"></main>
+    <footer>The Zeldone Awards</footer>
+  </div>
+  <div id="toast" role="status" aria-live="polite"></div>
+</body>
+</html>

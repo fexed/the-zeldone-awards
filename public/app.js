@@ -1,0 +1,192 @@
+const app = document.querySelector('#app');
+const toast = document.querySelector('#toast');
+let state;
+let archive = false;
+let presenting = false;
+let categoryIndex = 0;
+let revealStep = 0;
+let revealData = {};
+let navigating = false;
+const legacy2025 = [
+  ['Best Ongoing', 'Helldivers 2'],
+  ['Best Mobile', null],
+  ['Best Score & Music', 'Clair Obscur Expedition 33'],
+  ['Best Art Direction', 'Clair Obscur Expedition 33'],
+  ['Best Movie', null],
+  ['Best Narrative', 'Clair Obscur Expedition 33'],
+  ['Best Audio Design', 'Clair Obscur Expedition 33'],
+  ['Best Indie', 'Hollow Knight: Silksong'],
+  ['Best Community Support', null],
+  ['Best Multiplayer', 'Split Fiction'],
+  ['Most Anticipated Game', 'Grand Theft Auto VI'],
+  ['Content Creator of the Year', 'MoistCr1TiKaL'],
+  ['Best Debut Indie', 'Clair Obscur Expedition 33'],
+  ['Best RPG', null],
+  ['Best Action adventure', 'Hollow Knight Silksong'],
+  ['Best Action', null],
+  ['Best Fighting Game', '2XKO'],
+  ['Best Accessibility', null],
+  ['Best Family Game', 'Split Fiction'],
+  ['Best Simulation', null],
+  ['Best Sports/Racing Game', 'Mario Kart World'],
+  ['Best eSports Team', 'T2'],
+  ['Best Game Direction', 'Clair Obscur Expedition 33'],
+  ['Best eSports Game', 'League of Legends'],
+  ['Best Performance', 'Ben Starr (Verso, Clair Obscur Expedition 33)'],
+  ['Game of the Year', 'Clair Obscur Expedition 33']
+];
+const escapeHtml = value => String(value).replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
+
+async function api(url, body) {
+  const response = await fetch(url, body ? {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+  } : {});
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || 'Something went wrong.');
+  return data;
+}
+function notify(message, error = false) {
+  toast.textContent = message;
+  toast.className = error ? 'show error' : 'show';
+  clearTimeout(notify.timer);
+  notify.timer = setTimeout(() => { toast.className = ''; }, 3500);
+}
+async function refresh() {
+  state = await api('/api/state');
+  render();
+}
+function progress() {
+  const active = ['proposal', 'vote', 'presentation'].indexOf(state.phase);
+  return ['NOMINATE', 'VOTE', 'CELEBRATE'].map((name, i) =>
+    `<div class="progress-step ${i === active ? 'active' : ''} ${i < active ? 'completed' : ''}"><span>${i < active ? '✓' : `0${i + 1}`}</span><b>${name}</b></div>`
+  ).join('<div class="progress-line"></div>');
+}
+function identityCard() {
+  const user = state.auth.user;
+  return `<div class="identity"><div><span class="identity-icon">☺</span><div class="identity-label">${user ? `SIGNED IN AS <strong>${escapeHtml(user.name)}</strong><small>Telegram ID: ${escapeHtml(user.id)}</small>` : `TELEGRAM SIGN-IN<small>${state.auth.configured ? 'Sign in to save your picks.' : 'Telegram sign-in is not configured yet.'}</small>`}</div></div>${user ? '<button class="outline" type="button" id="sign-out">Sign out</button>' : state.auth.configured ? '<a class="sign-in" href="/auth/telegram">Sign in with Telegram →</a>' : ''}</div>`;
+}
+function render() {
+  for (const [id, active] of [['current-edition', !archive], ['archive-edition', archive]]) {
+    const button = document.querySelector(`#${id}`);
+    if (active) button.setAttribute('aria-current', 'page');
+    else button.removeAttribute('aria-current');
+  }
+  if (archive) return renderArchive();
+  if (presenting) return renderPresentation();
+  const isProposal = state.phase === 'proposal';
+  const isVote = state.phase === 'vote';
+  const completed = state.categories.filter(c => isProposal ? c.proposal : c.vote).length;
+  app.innerHTML = `
+    <div class="journey"><div class="journey-label">CURRENT<br><strong>EDITION</strong></div><div class="progress">${progress()}</div><button class="text-button" id="refresh" title="Refresh the current phase">↻ <span>Refresh</span></button></div>
+    ${state.phase === 'presentation' ? `
+      <section class="show-ready"><div><div class="eyebrow">CURRENT EDITION</div><h2>Presentation</h2><p>Reveal the results category by category.</p>${identityCard()}<button class="primary" id="start-show">Start the presentation <span>↗</span></button></div><div class="show-icon">✦</div></section>
+    ` : `
+      <section class="content">
+        <div class="section-top"><div><div class="eyebrow">CURRENT EDITION</div><h2>${isProposal ? 'Nominations' : 'Voting'}</h2><p>${isProposal ? 'Nominate one game per category.' : 'Choose one nominee per category.'}</p></div><div class="section-counter"><strong>${String(completed).padStart(2, '0')}<small> / ${state.categories.length}</small></strong><span>${isProposal ? 'NOMINATED' : 'VOTED'}</span></div></div>
+        ${identityCard()}
+        <div class="list-heading"><span>THE CATEGORIES</span><span>${isProposal ? 'YOUR NOMINATION' : 'YOUR VOTE'}</span></div>
+        <div class="categories">${state.categories.map((category, i) => categoryCard(category, i)).join('')}</div>
+      </section>
+    `}
+    ${state.auth.user?.organizer ? `<section class="host-bar"><div><span class="host-icon">✧</span><div><strong>Host controls</strong><p>${state.phase === 'proposal' ? 'Close nominations and open voting.' : state.phase === 'vote' ? 'Close voting and open the presentation.' : 'The presentation is ready.'}</p></div></div>${state.phase !== 'presentation' ? `<button class="outline" id="advance-phase">${state.phase === 'proposal' ? 'Open voting' : 'Close voting & start the show'} <span>→</span></button>` : ''}</section>` : ''}`;
+}
+function renderArchive() {
+  app.innerHTML = `<section class="content archive"><div class="section-top"><div><div class="eyebrow">PAST EDITION</div><h1>2025 results</h1><p>The winners of the 2025 Zeldone Awards.</p></div><div class="archive-year">2025</div></div>
+    <div class="archive-heading"><span>CATEGORY</span><span>WINNER</span></div>
+    <div class="archive-list">${legacy2025.map(([category, winner]) => `<div class="archive-row"><span>${escapeHtml(category)}</span><strong class="${winner ? '' : 'no-winner'}">${winner ? escapeHtml(winner) : 'No winner'}</strong></div>`).join('')}</div>
+  </section>`;
+}
+function categoryCard(category, index) {
+  const nominated = state.phase === 'proposal';
+  const selected = nominated ? category.proposal : category.vote;
+  const disabled = !state.auth.user;
+  return `<article class="category-card"><div class="category-number">${String(index + 1).padStart(2, '0')}</div><div class="category-info"><h3>${escapeHtml(category.name)}</h3></div>
+    <form class="pick-form" data-category="${category.id}">${nominated
+      ? `<input name="title" maxlength="120" placeholder="Enter a game title..." value="${escapeHtml(selected)}" aria-label="Nomination for ${escapeHtml(category.name)}" required ${disabled ? 'disabled' : ''}>`
+      : `<select name="title" aria-label="Vote for ${escapeHtml(category.name)}" required ${disabled || !category.candidates.length ? 'disabled' : ''}><option value="">${category.candidates.length ? 'Choose a nominee...' : 'No nominations yet'}</option>${category.candidates.map(title => `<option value="${escapeHtml(title)}" ${selected === title ? 'selected' : ''}>${escapeHtml(title)}</option>`).join('')}</select>`}
+    <button class="pick-button ${selected ? 'saved' : ''}" ${disabled || (!nominated && !category.candidates.length) ? 'disabled' : ''}>${selected ? '✓ Saved' : 'Save'} <span>↗</span></button></form></article>`;
+}
+async function showStage(index, step) {
+  if (navigating) return;
+  navigating = true;
+  try {
+    const stage = ['candidates', 'finalists', 'winner'][step];
+    const data = await api('/api/reveal', { category: state.categories[index].id, stage });
+    categoryIndex = index;
+    revealStep = step;
+    revealData = data;
+    presenting = true;
+    renderPresentation();
+  } finally { navigating = false; }
+}
+function renderPresentation() {
+  const category = state.categories[categoryIndex];
+  const stages = ['THE NOMINEES', 'THE TOP THREE', 'THE WINNER'];
+  let content = '';
+  if (revealStep === 0) {
+    content = revealData.candidates?.length ? `<div class="reveal-grid">${revealData.candidates.map(title => `<div class="reveal-item"><span>✦</span>${escapeHtml(title)}</div>`).join('')}</div>` : '<p class="empty-reveal">No nominations in this category.</p>';
+  } else if (revealStep === 1) {
+    content = revealData.finalists?.length ? `<p class="reveal-hint">IN NO PARTICULAR ORDER</p><div class="reveal-grid finalists">${revealData.finalists.map(title => `<div class="reveal-item"><span>✦</span>${escapeHtml(title)}</div>`).join('')}</div>` : '<p class="empty-reveal">No votes were cast in this category.</p>';
+  } else {
+    content = revealData.winners?.length ? `<div class="winner-star">✦</div><div class="winner-label">${revealData.winners.length > 1 ? 'IT’S A TIE!' : 'AND THE AWARD GOES TO'}</div><div class="winner-title">${revealData.winners.map(item => escapeHtml(item.title)).join(' <span>&</span> ')}</div><div class="results">${revealData.results.map(item => `<div><span>${item.rank === 1 ? '✦' : `#${item.rank}`} &nbsp; ${escapeHtml(item.title)}</span><strong>${item.percentage}%</strong></div>`).join('')}</div>` : '<p class="empty-reveal">No votes were cast. No winner this time.</p>';
+  }
+  app.innerHTML = `<section class="presentation"><div class="presentation-top"><span>✦ &nbsp; THE ZELDONE AWARDS</span><button class="text-button light" id="exit-show">Exit presentation &nbsp; ×</button></div><div class="presentation-body"><div class="presentation-count">CATEGORY ${String(categoryIndex + 1).padStart(2, '0')} / ${state.categories.length} &nbsp; · &nbsp; ${stages[revealStep]}</div><h1>${escapeHtml(category.name)}<span>.</span></h1><div class="reveal-rule"></div>${content}</div><div class="presentation-controls"><button class="outline light" id="previous" ${categoryIndex === 0 && revealStep === 0 ? 'disabled' : ''}>← &nbsp; Previous</button><div class="stage-dots">${[0, 1, 2].map(i => `<span class="${i === revealStep ? 'current' : ''}"></span>`).join('')}</div><button class="primary" id="next">${revealStep < 2 ? 'Reveal next' : categoryIndex < state.categories.length - 1 ? 'Next category' : 'Finish the show'} &nbsp; →</button></div><p class="keyboard-hint">USE THE ARROW KEYS OR SPACE TO ADVANCE</p></section>`;
+}
+async function advance() {
+  if (navigating) return;
+  if (revealStep < 2) await showStage(categoryIndex, revealStep + 1);
+  else if (categoryIndex < state.categories.length - 1) await showStage(categoryIndex + 1, 0);
+  else { presenting = false; return refresh(); }
+}
+async function previous() {
+  if (navigating) return;
+  if (revealStep > 0) await showStage(categoryIndex, revealStep - 1);
+  else if (categoryIndex > 0) await showStage(categoryIndex - 1, 2);
+  else return;
+}
+async function run(action) {
+  try { await action(); } catch (error) { notify(error.message, true); }
+}
+app.addEventListener('submit', event => {
+  event.preventDefault();
+  run(async () => {
+    if (event.target.classList.contains('pick-form')) {
+      if (!state.auth.user) throw new Error('Sign in with Telegram first.');
+      const title = new FormData(event.target).get('title');
+      await api(state.phase === 'proposal' ? '/api/proposal' : '/api/vote', { title, category: event.target.dataset.category });
+      await refresh();
+      notify('Your pick is saved.');
+    }
+  });
+});
+app.addEventListener('click', event => {
+  const button = event.target.closest('button');
+  if (!button) return;
+  run(async () => {
+    if (button.id === 'refresh') { await refresh(); notify('You’re up to date.'); }
+    if (button.id === 'sign-out') { await api('/api/logout', {}); await refresh(); notify('Signed out.'); }
+    if (button.id === 'advance-phase') {
+      const next = state.phase === 'proposal' ? 'vote' : 'presentation';
+      const message = next === 'vote' ? 'Open voting? Nominations will close and cannot be changed.' : 'Close voting and start the show? Votes can no longer be changed.';
+      if (!confirm(message)) return;
+      await api('/api/phase', { phase: next });
+      await refresh();
+    }
+    if (button.id === 'start-show') await showStage(0, 0);
+    if (button.id === 'exit-show' && !navigating) { presenting = false; await refresh(); }
+    if (button.id === 'next') await advance();
+    if (button.id === 'previous') await previous();
+  });
+});
+document.querySelector('#current-edition').addEventListener('click', () => { archive = false; run(refresh); });
+document.querySelector('#archive-edition').addEventListener('click', () => { archive = true; presenting = false; render(); });
+document.addEventListener('keydown', event => {
+  if (!presenting || event.repeat || ['INPUT', 'SELECT', 'BUTTON'].includes(event.target.tagName)) return;
+  if (event.key === 'ArrowRight' || event.key === ' ') { event.preventDefault(); run(advance); }
+  if (event.key === 'ArrowLeft') { event.preventDefault(); run(previous); }
+});
+run(refresh);
+if (new URLSearchParams(location.search).get('login') === 'failed') {
+  history.replaceState(null, '', '/');
+  notify('Telegram sign-in failed or expired. Please try again.', true);
+}
