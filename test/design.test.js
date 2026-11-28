@@ -83,11 +83,13 @@ test('only organizers see phase and presentation controls', async () => {
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8'), context);
   await new Promise(resolve => setImmediate(resolve));
   assert.match(elements['#app'].innerHTML, /id="advance-phase"/);
+  assert.match(elements['#app'].innerHTML, /id="manage-nominees"/);
   assert.match(elements['#app'].innerHTML, /name="title"[^>]* required >/);
   state.auth.user.organizer = false;
   elements['#current-edition'].listeners.click();
   await new Promise(resolve => setImmediate(resolve));
   assert.doesNotMatch(elements['#app'].innerHTML, /id="advance-phase"/);
+  assert.doesNotMatch(elements['#app'].innerHTML, /id="manage-nominees"/);
   state.phase = 'presentation';
   elements['#current-edition'].listeners.click();
   await new Promise(resolve => setImmediate(resolve));
@@ -100,6 +102,36 @@ test('only organizers see phase and presentation controls', async () => {
   elements['#current-edition'].listeners.click();
   await new Promise(resolve => setImmediate(resolve));
   assert.match(elements['#app'].innerHTML, /id="start-show"/);
+});
+
+test('voting uses accessible nominee cards and organizer review hides results', async () => {
+  const elements = {
+    '#app': element(), '#toast': element(), '#current-edition': element(), '#archive-edition': element()
+  };
+  const state = {
+    phase: 'vote', auth: { configured: true, user: { id: '1', name: 'Organizer', organizer: true } },
+    categories: [{ id: 'retrogame', name: 'Best Retrogame', proposal: '', vote: 'Game A', candidates: ['Game A', 'Game B'] }]
+  };
+  const review = { phase: 'vote', categories: [{ id: 'retrogame', name: 'Best Retrogame', candidates: ['Game A', 'Game B'] }] };
+  const context = vm.createContext({
+    document: { querySelector: selector => elements[selector], addEventListener() {} },
+    location: { search: '' }, history: { replaceState() {} }, URLSearchParams,
+    fetch: async url => ({ ok: true, json: async () => url === '/api/nominees' ? review : state }),
+    setTimeout: () => 1, clearTimeout() {}, console
+  });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8'), context);
+  await new Promise(resolve => setImmediate(resolve));
+  const html = elements['#app'].innerHTML;
+  assert.doesNotMatch(html, /<select/);
+  assert.match(html, /type="radio" name="title" value="Game A" checked required/);
+  assert.match(html, /type="radio" name="title" value="Game B"/);
+  assert.match(html, /class="nominee-art"/);
+  await vm.runInContext('openNomineeReview()', context);
+  const reviewHtml = elements['#app'].innerHTML;
+  assert.match(reviewHtml, /Review nominees/);
+  assert.match(reviewHtml, /value="Game A"/);
+  assert.match(reviewHtml, /class="outline remove-nominee"/);
+  assert.doesNotMatch(reviewHtml, /percentage|winner|votes cast/i);
 });
 
 test('presentation reveals Game of the Year last, including when navigating back', async () => {

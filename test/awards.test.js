@@ -252,6 +252,70 @@ test('2026 defaults cover matching categories only and leave Retrogame for the g
   assert.ok(state.categories.find(item => item.id === 'mobile').candidates.includes('Pokémon Champions'));
 });
 
+test('title variants merge conservatively and resolve votes against nominees', async t => {
+  const { directory, login, post, get } = await setup(t);
+  const organizer = (await login(1)).cookie;
+  const alice = (await login(2)).cookie;
+  const bob = (await login(3)).cookie;
+  for (const [user, title] of [[alice, 'GTA VI'], [bob, 'grand theft auto: 6']]) {
+    assert.equal((await post('/api/proposal', { category: 'game-of-the-year', title }, user)).status, 200);
+  }
+  await post('/api/proposal', { category: 'retrogame', title: 'Final Fantasy VI' }, alice);
+  await post('/api/proposal', { category: 'retrogame', title: 'FF6' }, bob);
+  await post('/api/proposal', { category: 'retrogame', title: 'Final Fantasy VII' }, organizer);
+  await post('/api/phase', { phase: 'vote' }, organizer);
+  const state = (await get('/api/state')).body;
+  const goty = state.categories.find(item => item.id === 'game-of-the-year').candidates;
+  assert.equal(goty.filter(title => /gta|grand theft auto/i.test(title)).length, 1);
+  assert.deepEqual(state.categories.find(item => item.id === 'retrogame').candidates, ['Final Fantasy VI', 'Final Fantasy VII']);
+  assert.equal((await post('/api/vote', { category: 'game-of-the-year', title: 'gta 6' }, alice)).status, 200);
+  assert.equal((await post('/api/vote', { category: 'game-of-the-year', title: 'Grand Theft Auto VI' }, bob)).status, 200);
+  assert.equal((await post('/api/vote', { category: 'retrogame', title: 'ff vi' }, alice)).status, 200);
+  assert.equal((await post('/api/vote', { category: 'game-of-the-year', title: 'GTA V' }, organizer)).status, 400);
+  const file = path.join(directory, 'awards.json');
+  const stored = JSON.parse(fs.readFileSync(file, 'utf8'));
+  stored.votes['game-of-the-year']['telegram:account-3'] = 'grand theft auto: 6';
+  fs.writeFileSync(file, JSON.stringify(stored));
+  await post('/api/phase', { phase: 'presentation' }, organizer);
+  assert.equal((await post('/api/reveal', { category: 'game-of-the-year', stage: 'winner' }, organizer)).body.winners[0].votes, 2);
+});
+
+test('organizer review and edits preserve records, protect votes, and hide results', async t => {
+  const { directory, login, post, get } = await setup(t);
+  const organizer = (await login(1)).cookie;
+  const alice = (await login(2)).cookie;
+  const dataPath = path.join(directory, 'awards.json');
+  assert.equal((await get('/api/nominees')).status, 401);
+  assert.equal((await get('/api/nominees', alice)).status, 403);
+  assert.equal((await post('/api/nominee', { category: 'retrogame', title: 'Example', action: 'remove' }, alice)).status, 403);
+  await post('/api/proposal', { category: 'retrogame', title: 'Original game' }, alice);
+  const review = (await get('/api/nominees', organizer)).body;
+  assert.deepEqual(review.categories.find(item => item.id === 'retrogame').candidates, ['Original game']);
+  assert.ok(!JSON.stringify(review).includes('"votes"'));
+  assert.equal((await post('/api/nominee', { category: 'retrogame', title: 'Original game', action: 'rename', newTitle: 'Revised game' }, organizer)).status, 200);
+  assert.equal(JSON.parse(fs.readFileSync(dataPath, 'utf8')).proposals.retrogame['telegram:account-2'], 'Original game');
+  assert.equal((await post('/api/nominee', { category: 'game-of-the-year', title: '007 First Light', action: 'rename', newTitle: 'Control Resonant' }, organizer)).status, 400);
+  assert.equal((await post('/api/nominee', { category: 'game-of-the-year', title: '007 First Light', action: 'remove' }, organizer)).status, 200);
+  assert.equal((await post('/api/nominee', { category: 'game-of-the-year', title: 'Control Resonant', action: 'rename', newTitle: '007 First Light' }, organizer)).status, 400);
+  await post('/api/phase', { phase: 'vote' }, organizer);
+  assert.equal((await post('/api/vote', { category: 'retrogame', title: 'Revised game' }, alice)).status, 200);
+  assert.equal((await post('/api/nominee', { category: 'retrogame', title: 'Revised game', action: 'remove' }, organizer)).status, 400);
+  assert.equal((await post('/api/nominee', { category: 'retrogame', title: 'Revised game', action: 'rename', newTitle: 'Final game' }, organizer)).status, 200);
+  assert.equal((await get('/api/state', alice)).body.categories.find(item => item.id === 'retrogame').vote, 'Final game');
+  assert.equal((await post('/api/vote', { category: 'retrogame', title: 'Original game' }, organizer)).status, 200);
+  assert.equal((await post('/api/vote', { category: 'retrogame', title: 'Revised game' }, organizer)).status, 200);
+  assert.equal((await post('/api/nominee', { category: 'game-of-the-year', title: 'Control Resonant', action: 'remove' }, organizer)).status, 400);
+  assert.ok(!(await get('/api/state')).body.categories[0].candidates.includes('007 First Light'));
+  assert.equal((await post('/api/vote', { category: 'game-of-the-year', title: '007 First Light' }, alice)).status, 400);
+  const stored = JSON.parse(fs.readFileSync(dataPath, 'utf8'));
+  assert.equal(stored.proposals.retrogame['telegram:account-2'], 'Original game');
+  assert.equal(stored.votes.retrogame['telegram:account-2'], 'Final game');
+  await post('/api/phase', { phase: 'presentation' }, organizer);
+  assert.equal((await post('/api/nominee', { category: 'retrogame', title: 'Final game', action: 'rename', newTitle: 'Other' }, organizer)).status, 400);
+  assert.deepEqual((await post('/api/reveal', { category: 'retrogame', stage: 'winner' }, organizer)).body.winners,
+    [{ title: 'Final game', votes: 2, percentage: 100, rank: 1 }]);
+});
+
 test('callback failures log useful reasons without logging callback values', async t => {
   const { base, login } = await setup(t);
   const warnings = [];

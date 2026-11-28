@@ -39,7 +39,16 @@ function clean(value, max = 80) {
   if (!result || result.length > max) throw new Error(`Please enter between 1 and ${max} characters.`);
   return result;
 }
-function key(value) { return value.toLocaleLowerCase('en-US'); }
+function key(value) {
+  const romans = { i: '1', ii: '2', iii: '3', iv: '4', v: '5', vi: '6', vii: '7', viii: '8', ix: '9', x: '10' };
+  const normalized = value.normalize('NFKD').replace(/\p{M}/gu, '').toLocaleLowerCase('en-US')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ').trim().replace(/^(gta|rdr|ff)(\d+)$/, '$1 $2');
+  const words = normalized.split(/\s+/);
+  if (words.length > 1 && romans[words[words.length - 1]]) words[words.length - 1] = romans[words[words.length - 1]];
+  const abbreviations = { gta: ['grand', 'theft', 'auto'], rdr: ['red', 'dead', 'redemption'], ff: ['final', 'fantasy'] };
+  if (words.length === 2 && Object.hasOwn(abbreviations, words[0]) && /^\d+$/.test(words[1])) words.splice(0, 1, ...abbreviations[words[0]]);
+  return words.join(' ');
+}
 function memberKey(user) { return `telegram:${user.subject}`; }
 function load() {
   if (!fs.existsSync(dataFile)) return { phase: 'proposal', proposals: {}, votes: {} };
@@ -51,12 +60,26 @@ function save(data) {
   fs.writeFileSync(temp, JSON.stringify(data, null, 2));
   fs.renameSync(temp, dataFile);
 }
+function rawCandidates(data, category) {
+  return Object.entries(data.proposals[category] || {}).filter(([member]) => member.startsWith('telegram:'))
+    .map(([, title]) => title).concat(defaultNominees[category] || []);
+}
+function displayTitle(data, category, title) {
+  const overrides = data.nomineeOverrides?.[category] || {};
+  const normalized = key(title);
+  return Object.hasOwn(overrides, normalized) ? overrides[normalized] : title;
+}
 function candidates(data, category) {
-  const titles = Object.entries(data.proposals[category] || {}).filter(([member]) => member.startsWith('telegram:')).map(([, title]) => title);
-  titles.push(...(defaultNominees[category] || []));
   const unique = new Map();
-  for (const title of titles) if (!unique.has(key(title))) unique.set(key(title), title);
+  for (const raw of rawCandidates(data, category)) {
+    const title = displayTitle(data, category, raw);
+    if (title && !unique.has(key(title))) unique.set(key(title), title);
+  }
   return [...unique.values()].sort((a, b) => a.localeCompare(b));
+}
+function findCandidate(data, category, title) {
+  const display = displayTitle(data, category, title);
+  return display && candidates(data, category).find(candidate => key(candidate) === key(display));
 }
 function categoryExists(id) { return categories.some(category => category.id === id); }
 function results(data, category) {
@@ -64,7 +87,8 @@ function results(data, category) {
   const counts = new Map(titles.map(title => [key(title), 0]));
   for (const [member, vote] of Object.entries(data.votes[category] || {})) {
     if (!member.startsWith('telegram:')) continue;
-    if (counts.has(key(vote))) counts.set(key(vote), counts.get(key(vote)) + 1);
+    const candidate = findCandidate(data, category, vote);
+    if (candidate) counts.set(key(candidate), counts.get(key(candidate)) + 1);
   }
   const total = [...counts.values()].reduce((sum, count) => sum + count, 0);
   const ranked = titles.map(title => ({ title, votes: counts.get(key(title)) }))
@@ -114,9 +138,18 @@ async function handle(req, res) {
             ...category,
             candidates: data.phase === 'proposal' ? undefined : candidates(data, category.id),
             proposal: member ? (data.proposals[category.id] || {})[member] || '' : '',
-            vote: member ? (data.votes[category.id] || {})[member] || '' : ''
+            vote: member ? findCandidate(data, category.id, (data.votes[category.id] || {})[member] || '') || '' : ''
           }))
         });
+      }
+      if (req.method === 'GET' && url.pathname === '/api/nominees') {
+        const user = auth.user(req);
+        if (!user) return send(res, 401, { error: 'Sign in with Telegram first.' });
+        if (!user.organizer) return send(res, 403, { error: 'Only an organizer can review nominees.' });
+        const data = load();
+        return send(res, 200, { phase: data.phase, categories: categories.map(category => ({
+          id: category.id, name: category.name, candidates: candidates(data, category.id)
+        })) });
       }
       if (req.method !== 'POST') return send(res, 404, { error: 'Not found.' });
       if (req.headers.origin !== auth.origin) return send(res, 403, { error: 'Request origin is not allowed.' });
@@ -125,11 +158,12 @@ async function handle(req, res) {
         return send(res, 200, { ok: true });
       }
       const user = auth.user(req);
-      if (['/api/proposal', '/api/vote', '/api/phase', '/api/reveal'].includes(url.pathname) && !user) {
+      if (['/api/proposal', '/api/vote', '/api/phase', '/api/reveal', '/api/nominee'].includes(url.pathname) && !user) {
         return send(res, 401, { error: 'Sign in with Telegram first.' });
       }
       if (url.pathname === '/api/phase' && !user.organizer) return send(res, 403, { error: 'Only an organizer can change the phase.' });
       if (url.pathname === '/api/reveal' && !user.organizer) return send(res, 403, { error: 'Only an organizer can run the presentation.' });
+      if (url.pathname === '/api/nominee' && !user.organizer) return send(res, 403, { error: 'Only an organizer can manage nominees.' });
       const body = await requestBody(req);
       const data = load();
       if (url.pathname === '/api/phase') {
@@ -139,6 +173,43 @@ async function handle(req, res) {
         return send(res, 200, { phase: data.phase });
       }
       if (!categoryExists(body.category)) throw new Error('Unknown category.');
+      if (url.pathname === '/api/nominee') {
+        if (data.phase === 'presentation') throw new Error('Nominees cannot be changed after the presentation starts.');
+        if (!['rename', 'remove'].includes(body.action)) throw new Error('Unknown nominee action.');
+        const old = findCandidate(data, body.category, clean(body.title, 120));
+        if (!old) throw new Error('That nominee is no longer available. Refresh and try again.');
+        const votes = data.votes[body.category] || {};
+        const matchingVoters = Object.entries(votes).filter(([member, vote]) =>
+          member.startsWith('telegram:') && key(findCandidate(data, body.category, vote) || '') === key(old));
+        let replacement = null;
+        if (body.action === 'remove') {
+          if (data.phase !== 'proposal' || matchingVoters.length) throw new Error('Nominees can only be removed before voting begins.');
+        } else {
+          replacement = clean(body.newTitle, 120);
+          const targetDisplay = displayTitle(data, body.category, replacement);
+          if (!targetDisplay) throw new Error('That title was removed from this category.');
+          const other = findCandidate(data, body.category, replacement);
+          if (other && key(other) !== key(old)) throw new Error('Another nominee already matches that title.');
+          if (key(targetDisplay) !== key(replacement) && key(targetDisplay) !== key(old)) {
+            throw new Error('That title is already reserved by another nominee.');
+          }
+        }
+        data.nomineeOverrides ||= {};
+        data.nomineeOverrides[body.category] ||= {};
+        const overrides = data.nomineeOverrides[body.category];
+        const originals = rawCandidates(data, body.category).filter(title => {
+          const display = displayTitle(data, body.category, title);
+          return display && key(display) === key(old);
+        });
+        for (const [source, display] of Object.entries(overrides)) {
+          if (display && key(display) === key(old)) overrides[source] = replacement;
+        }
+        for (const title of originals) overrides[key(title)] = replacement;
+        overrides[key(old)] = replacement;
+        for (const [member] of matchingVoters) votes[member] = replacement;
+        save(data);
+        return send(res, 200, { candidates: candidates(data, body.category) });
+      }
       if (url.pathname === '/api/proposal') {
         if (data.phase !== 'proposal') throw new Error('Proposals are closed.');
         const member = memberKey(user);
@@ -151,7 +222,7 @@ async function handle(req, res) {
       if (url.pathname === '/api/vote') {
         if (data.phase !== 'vote') throw new Error('Voting is closed.');
         const member = memberKey(user);
-        const title = candidates(data, body.category).find(candidate => key(candidate) === key(clean(body.title, 120)));
+        const title = findCandidate(data, body.category, clean(body.title, 120));
         if (!title) throw new Error('Please choose a nominated game.');
         data.votes[body.category] ||= {};
         data.votes[body.category][member] = title;

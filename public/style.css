@@ -64,6 +64,21 @@ h1, h2, h3, p { margin: 0; }
 .pick-button { min-width: 86px; border: 1px solid #9fcdbb; border-radius: 3px; background: transparent; color: #12663d; font-size: 12px; font-weight: 700; }
 .pick-button span { margin-left: 8px; }
 .pick-button.saved { background: #d7f4df; border-color: #d7f4df; }
+.voting-card { grid-template-columns: 42px 1fr; }
+.voting-card .vote-form { grid-column: 2; display: flex; flex-direction: column; align-items: flex-start; }
+.nominee-grid { width: 100%; margin: 0; padding: 0; border: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+.nominee-grid > p, .review-category > p { font-size: 13px; color: var(--muted); }
+.nominee-option { display: flex; flex-direction: column; gap: 8px; position: relative; border: 1px solid #bfdad4; border-radius: 3px; padding: 10px; background: white; font-size: 13px; font-weight: 700; cursor: pointer; }
+.nominee-option:has(input:checked) { border-color: var(--green); box-shadow: 0 0 0 2px var(--green); background: #ecfff3; }
+.nominee-option input { position: absolute; width: auto; margin: 5px; }
+.nominee-art { display: grid; place-items: center; min-height: 95px; background: #d9f7e5; color: var(--green); font-size: 28px; }
+.vote-form .pick-button { padding: 12px; }
+.host-actions { flex-wrap: wrap; }
+.review-category { border-top: 1px solid var(--line); padding: 22px 0; }
+.review-category:first-of-type { margin-top: 35px; }
+.review-category h3 { font-family: Georgia, serif; margin-bottom: 12px; }
+.nominee-edit { display: flex; gap: 8px; margin: 8px 0; }
+.nominee-edit input { flex: 1; min-width: 0; border: 1px solid #bfdad4; background: white; color: var(--ink); padding: 12px; border-radius: 3px; }
 .host-bar { margin: 0 7% 65px; padding: 23px; background: #e1f4fa; border: 1px solid #c3e3ed; display: flex; align-items: center; justify-content: space-between; gap: 20px; }
 .host-bar > div { display: flex; align-items: center; gap: 15px; }
 .host-icon { font-size: 30px; color: var(--blue-dark); }

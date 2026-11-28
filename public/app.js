@@ -3,6 +3,8 @@ const toast = document.querySelector('#toast');
 let state;
 let archive = false;
 let presenting = false;
+let managing = false;
+let nomineeReview;
 let categoryIndex = 0;
 let revealStep = 0;
 let revealData = {};
@@ -73,6 +75,8 @@ function render() {
   }
   if (archive) return renderArchive();
   if (presenting) return renderPresentation();
+  if (managing && state.auth.user?.organizer) return renderNomineeReview();
+  managing = false;
   const isProposal = state.phase === 'proposal';
   const isVote = state.phase === 'vote';
   const completed = state.categories.filter(c => isProposal ? c.proposal : c.vote).length;
@@ -88,7 +92,18 @@ function render() {
         <div class="categories">${state.categories.map((category, i) => categoryCard(category, i)).join('')}</div>
       </section>
     `}
-    ${state.auth.user?.organizer ? `<section class="host-bar"><div><span class="host-icon">✧</span><div><strong>Host controls</strong><p>${state.phase === 'proposal' ? 'Close nominations and open voting.' : state.phase === 'vote' ? 'Close voting and open the presentation.' : 'The presentation is ready.'}</p></div></div>${state.phase !== 'presentation' ? `<button class="outline" id="advance-phase">${state.phase === 'proposal' ? 'Open voting' : 'Close voting & start the show'} <span>→</span></button>` : ''}</section>` : ''}`;
+    ${state.auth.user?.organizer ? `<section class="host-bar"><div><span class="host-icon">✧</span><div><strong>Host controls</strong><p>${state.phase === 'proposal' ? 'Close nominations and open voting.' : state.phase === 'vote' ? 'Close voting and open the presentation.' : 'The presentation is ready.'}</p></div></div><div class="host-actions"><button class="outline" id="manage-nominees">Review nominees</button>${state.phase !== 'presentation' ? `<button class="outline" id="advance-phase">${state.phase === 'proposal' ? 'Open voting' : 'Close voting & start the show'} <span>→</span></button>` : ''}</div></section>` : ''}`;
+}
+function renderNomineeReview() {
+  const locked = nomineeReview.phase === 'presentation';
+  const canRemove = nomineeReview.phase === 'proposal';
+  app.innerHTML = `<section class="content nominee-review"><div class="section-top"><div><div class="eyebrow">HOST CONTROLS</div><h2>Review nominees</h2><p>${locked ? 'Nominees are locked during the presentation.' : canRemove ? 'Rename or remove nominees before voting begins.' : 'Rename nominees while voting is open. Removals are locked.'}</p></div><button class="outline" id="back-from-nominees">Back</button></div>
+    ${nomineeReview.categories.map(category => `<section class="review-category"><h3>${escapeHtml(category.name)}</h3>${category.candidates.length ? category.candidates.map(title => `<form class="nominee-edit" data-category="${escapeHtml(category.id)}" data-title="${escapeHtml(title)}"><input name="title" value="${escapeHtml(title)}" maxlength="120" aria-label="Nominee in ${escapeHtml(category.name)}" required ${locked ? 'disabled' : ''}><button class="outline" ${locked ? 'disabled' : ''}>Rename</button><button type="button" class="outline remove-nominee" ${canRemove ? '' : 'disabled'}>Remove</button></form>`).join('') : '<p>No nominees yet.</p>'}</section>`).join('')}</section>`;
+}
+async function openNomineeReview() {
+  nomineeReview = await api('/api/nominees');
+  managing = true;
+  render();
 }
 function renderArchive() {
   app.innerHTML = `<section class="content archive"><div class="section-top"><div><div class="eyebrow">PAST EDITION</div><h1>2025 results</h1><p>The winners of the 2025 Zeldone Awards.</p></div><div class="archive-year">2025</div></div>
@@ -100,10 +115,10 @@ function categoryCard(category, index) {
   const nominated = state.phase === 'proposal';
   const selected = nominated ? category.proposal : category.vote;
   const disabled = !state.auth.user;
-  return `<article class="category-card"><div class="category-number">${String(index + 1).padStart(2, '0')}</div><div class="category-info"><h3>${escapeHtml(category.name)}</h3></div>
-    <form class="pick-form" data-category="${category.id}">${nominated
+  return `<article class="category-card ${nominated ? '' : 'voting-card'}"><div class="category-number">${String(index + 1).padStart(2, '0')}</div><div class="category-info"><h3>${escapeHtml(category.name)}</h3></div>
+    <form class="pick-form ${nominated ? '' : 'vote-form'}" data-category="${category.id}">${nominated
       ? `<input name="title" maxlength="120" placeholder="Enter a game title..." value="${escapeHtml(selected)}" aria-label="Nomination for ${escapeHtml(category.name)}" required ${disabled ? 'disabled' : ''}>`
-      : `<select name="title" aria-label="Vote for ${escapeHtml(category.name)}" required ${disabled || !category.candidates.length ? 'disabled' : ''}><option value="">${category.candidates.length ? 'Choose a nominee...' : 'No nominations yet'}</option>${category.candidates.map(title => `<option value="${escapeHtml(title)}" ${selected === title ? 'selected' : ''}>${escapeHtml(title)}</option>`).join('')}</select>`}
+      : `<fieldset class="nominee-grid" aria-label="Vote for ${escapeHtml(category.name)}" ${disabled ? 'disabled' : ''}>${category.candidates.length ? category.candidates.map(title => `<label class="nominee-option"><input type="radio" name="title" value="${escapeHtml(title)}" ${selected === title ? 'checked' : ''} required><span class="nominee-art" aria-hidden="true">✦</span><span>${escapeHtml(title)}</span></label>`).join('') : '<p>No nominations yet.</p>'}</fieldset>`}
     <button class="pick-button ${selected ? 'saved' : ''}" ${disabled || (!nominated && !category.candidates.length) ? 'disabled' : ''}>${selected ? '✓ Saved' : 'Save'} <span>↗</span></button></form></article>`;
 }
 function presentationCategories() {
@@ -116,7 +131,7 @@ function updatePickButton(form) {
   const category = state.categories.find(item => item.id === form.dataset.category);
   if (!category) return;
   const saved = state.phase === 'proposal' ? category.proposal : category.vote;
-  const current = form.elements.namedItem('title').value.trim().replace(/\s+/g, ' ');
+  const current = (new FormData(form).get('title') || '').trim().replace(/\s+/g, ' ');
   const button = form.querySelector('.pick-button');
   const matches = Boolean(saved && current === saved);
   button.classList.toggle('saved', matches);
@@ -167,6 +182,12 @@ app.addEventListener('submit', event => {
   event.preventDefault();
   const form = event.target;
   run(async () => {
+    if (form.classList.contains('nominee-edit')) {
+      await api('/api/nominee', { category: form.dataset.category, title: form.dataset.title, action: 'rename', newTitle: new FormData(form).get('title') });
+      await openNomineeReview();
+      notify('Nominee updated.');
+      return;
+    }
     if (form.classList.contains('pick-form')) {
       if (!state.auth.user) throw new Error('Sign in with Telegram first.');
       const phase = state.phase;
@@ -204,6 +225,15 @@ app.addEventListener('click', event => {
   const button = event.target.closest('button');
   if (!button) return;
   run(async () => {
+    if (button.id === 'manage-nominees') await openNomineeReview();
+    if (button.id === 'back-from-nominees') { managing = false; await refresh(); }
+    if (button.classList.contains('remove-nominee')) {
+      const form = button.closest('.nominee-edit');
+      if (!confirm(`Remove ${form.dataset.title} from this category?`)) return;
+      await api('/api/nominee', { category: form.dataset.category, title: form.dataset.title, action: 'remove' });
+      await openNomineeReview();
+      notify('Nominee removed.');
+    }
     if (button.id === 'refresh') { await refresh(); notify('You’re up to date.'); }
     if (button.id === 'sign-out') { await api('/api/logout', {}); await refresh(); notify('Signed out.'); }
     if (button.id === 'advance-phase') {
@@ -219,8 +249,8 @@ app.addEventListener('click', event => {
     if (button.id === 'previous') await previous();
   });
 });
-document.querySelector('#current-edition').addEventListener('click', () => { archive = false; run(refresh); });
-document.querySelector('#archive-edition').addEventListener('click', () => { archive = true; presenting = false; render(); });
+document.querySelector('#current-edition').addEventListener('click', () => { archive = false; managing = false; run(refresh); });
+document.querySelector('#archive-edition').addEventListener('click', () => { archive = true; presenting = false; managing = false; render(); });
 document.addEventListener('keydown', event => {
   if (!presenting || event.repeat || ['INPUT', 'SELECT', 'BUTTON'].includes(event.target.tagName)) return;
   if (event.key === 'ArrowRight' || event.key === ' ') { event.preventDefault(); run(advance); }
