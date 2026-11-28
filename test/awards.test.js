@@ -24,8 +24,10 @@ async function setup(t) {
     assert.ok(entry);
     assert.equal(crypto.createHash('sha256').update(request.get('code_verifier')).digest('base64url'), entry.challenge);
     assert.equal(request.get('redirect_uri'), `${origin}/auth/telegram/callback`);
+    if (entry.tokenFailure) return { ok: false, status: 401 };
     const now = Math.floor(Date.now() / 1000);
-    const jwt = await new SignJWT({ id: entry.id, name: entry.name, nonce: entry.badNonce ? 'wrong' : entry.nonce })
+    const idClaim = entry.invalidId ? 'not-an-id' : entry.stringId ? String(entry.id) : entry.id;
+    const jwt = await new SignJWT({ id: idClaim, name: entry.name, nonce: entry.badNonce ? 'wrong' : entry.nonce })
       .setProtectedHeader({ alg: 'RS256', kid: 'test-key' }).setIssuer(entry.badIssuer ? 'https://other.example' : 'https://oauth.telegram.org')
       .setAudience(entry.badAudience ? 'wrong' : '12345').setSubject(`account-${entry.id}`).setIssuedAt(now)
       .setExpirationTime(entry.expired ? now - 60 : now + 600).sign(entry.badSignature ? otherKey : privateKey);
@@ -114,6 +116,11 @@ test('login rejects invalid state, nonce, audience and expired tokens', async t 
   });
   assert.equal(replay.headers.get('location'), '/?login=failed');
   assert.equal((await get('/api/state', `${success.cookie}tampered`)).body.auth.user, null);
+  const stringId = await login(2, { stringId: true });
+  assert.equal((await get('/api/state', stringId.cookie)).body.auth.user.id, '2');
+  const stringOrganizer = await login(1, { stringId: true });
+  assert.equal((await get('/api/state', stringOrganizer.cookie)).body.auth.user.organizer, true);
+  assert.equal((await login(2, { invalidId: true })).location, '/?login=failed');
 });
 
 test('legacy unauthenticated records are not counted as candidates or votes', async t => {
@@ -128,4 +135,31 @@ test('legacy unauthenticated records are not counted as candidates or votes', as
   assert.deepEqual((await get('/api/state')).body.categories[0].candidates, ['New game']);
   await post('/api/phase', { phase: 'presentation' }, organizer);
   assert.deepEqual((await post('/api/reveal', { category: 'game-of-the-year', stage: 'winner' })).body.winners, []);
+});
+
+test('callback failures log useful reasons without logging callback values', async t => {
+  const { base, login } = await setup(t);
+  const warnings = [];
+  const errors = [];
+  const originalWarn = console.warn;
+  const originalError = console.error;
+  console.warn = (...args) => warnings.push(args.join(' '));
+  console.error = (...args) => errors.push(args.join(' '));
+  t.after(() => { console.warn = originalWarn; console.error = originalError; });
+  const badState = await login(2, { badState: true });
+  assert.equal(badState.location, '/?login=failed');
+  assert.ok(warnings.some(line => line.includes('state did not match')));
+  const noCookie = await fetch(`${base}/auth/telegram/callback?code=private-code&state=private-state`, { redirect: 'manual' });
+  assert.equal(noCookie.headers.get('location'), '/?login=failed');
+  assert.ok(warnings.some(line => line.includes('login cookie is missing')));
+  const tokenFailure = await login(2, { tokenFailure: true });
+  assert.equal(tokenFailure.location, '/?login=failed');
+  assert.ok(errors.some(line => line.includes('Telegram token exchange failed (HTTP 401)')));
+  await login(2, { badNonce: true });
+  await login(2, { invalidId: true });
+  assert.ok(errors.some(line => line.includes('Telegram nonce did not match')));
+  assert.ok(errors.some(line => line.includes('Telegram user ID is missing or invalid')));
+  assert.ok(!warnings.concat(errors).join(' ').includes('private-code'));
+  assert.ok(!warnings.concat(errors).join(' ').includes('private-state'));
+  assert.ok(!warnings.concat(errors).join(' ').includes(badState.loginCookie));
 });

@@ -78,7 +78,15 @@ function createAuth(options = {}) {
     const attempt = pending.get(handle);
     pending.delete(handle);
     const clearLogin = cookie('zeldone_login', '', 0);
-    if (!configured || !attempt || attempt.expires <= Date.now() || url.searchParams.get('state') !== attempt.state || !url.searchParams.get('code')) {
+    let callbackFailure;
+    if (!configured) callbackFailure = 'sign-in is not configured';
+    else if (!handle) callbackFailure = 'login cookie is missing';
+    else if (!attempt) callbackFailure = 'login attempt was not found or was already used';
+    else if (attempt.expires <= Date.now()) callbackFailure = 'login attempt expired';
+    else if (url.searchParams.get('state') !== attempt.state) callbackFailure = 'state did not match';
+    else if (!url.searchParams.get('code')) callbackFailure = 'Telegram did not return an authorization code';
+    if (callbackFailure) {
+      console.warn(`Telegram sign-in failed: ${callbackFailure}.`);
       return redirect(res, '/?login=failed', clearLogin);
     }
     try {
@@ -91,20 +99,23 @@ function createAuth(options = {}) {
         body: new URLSearchParams({ grant_type: 'authorization_code', code: url.searchParams.get('code'),
           redirect_uri: redirectUri, client_id: clientId, code_verifier: attempt.verifier })
       });
-      if (!tokenResponse.ok) throw new Error('Telegram token exchange failed.');
+      if (!tokenResponse.ok) throw new Error(`Telegram token exchange failed (HTTP ${tokenResponse.status}).`);
       const tokens = await tokenResponse.json();
       if (typeof tokens.id_token !== 'string' || tokens.id_token.length > 16384) throw new Error('Invalid Telegram ID token.');
       const keysResponse = await fetchProvider(`${issuer}/.well-known/jwks.json`, { redirect: 'error', signal: AbortSignal.timeout(10000) });
-      if (!keysResponse.ok) throw new Error('Telegram signing keys unavailable.');
+      if (!keysResponse.ok) throw new Error(`Telegram signing keys unavailable (HTTP ${keysResponse.status}).`);
       const jwks = await keysResponse.json();
       const { payload } = await jwtVerify(tokens.id_token, createLocalJWKSet(jwks), {
         algorithms: ['RS256'], issuer, audience: clientId, requiredClaims: ['sub', 'iat', 'exp', 'nonce'],
         maxTokenAge: '10m', clockTolerance: 5
       });
-      if (payload.nonce !== attempt.nonce || typeof payload.sub !== 'string' || !payload.sub ||
-          !Number.isSafeInteger(payload.id) || payload.id <= 0) throw new Error('Invalid Telegram identity.');
+      if (payload.nonce !== attempt.nonce) throw new Error('Telegram nonce did not match.');
+      if (typeof payload.sub !== 'string' || !payload.sub) throw new Error('Telegram subject is invalid.');
+      const id = typeof payload.id === 'number' ? payload.id :
+        typeof payload.id === 'string' && /^[1-9]\d{0,15}$/.test(payload.id) ? Number(payload.id) : NaN;
+      if (!Number.isSafeInteger(id) || id <= 0) throw new Error('Telegram user ID is missing or invalid.');
       const account = {
-        subject: payload.sub, id: String(payload.id),
+        subject: payload.sub, id: String(id),
         name: typeof payload.name === 'string' && payload.name.trim() ? payload.name.trim().slice(0, 80) : 'Telegram user',
         organizer: organizerIds.has(String(payload.id))
       };

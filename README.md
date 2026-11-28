@@ -25,6 +25,8 @@ Install Node.js 18 or newer and run `npm ci`, then `npm start`. Open http://loca
 
 Telegram's [login documentation](https://core.telegram.org/bots/telegram-login) describes the bot and allowed-URL setup. The app uses Telegram's OpenID Connect authorization-code flow with PKCE and validates the signed ID token on the server. It requests only `openid` and `profile`, not a phone number or messaging permission.
 
+If sign-in fails, inspect the server's deployment logs for `Telegram sign-in failed:`. A missing cookie or login attempt can indicate a browser change, a server restart, or multiple server instances; a token exchange failure can indicate mismatched Login Widget credentials or an unregistered callback URL. The diagnostics do not include callback parameters or credentials. Do not share full logs or callback URLs, which may contain sensitive data from other components.
+
 ### Hosting and data
 
 Telegram login does not host the app. Run one Node process on an always-on server, behind an HTTPS reverse proxy that forwards requests to its private HTTP listener. Set `APP_ORIGIN` to the external HTTPS origin. The server binds to `127.0.0.1` by default; configure `HOST` only if your hosting platform requires another private bind address, and do not expose the unencrypted backend to the internet. Set `PORT` as needed. HTTP is accepted only for localhost development; Telegram must also accept the registered development callback, otherwise use your HTTPS deployment.
