@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { URL } = require('node:url');
 const { createAuth } = require('./auth');
+const defaultNominees = require('./nominees-2026');
 
 const categories = [
   ['game-of-the-year', 'Game of the Year', 'The one that had it all.'],
@@ -52,6 +53,7 @@ function save(data) {
 }
 function candidates(data, category) {
   const titles = Object.entries(data.proposals[category] || {}).filter(([member]) => member.startsWith('telegram:')).map(([, title]) => title);
+  titles.push(...(defaultNominees[category] || []));
   const unique = new Map();
   for (const title of titles) if (!unique.has(key(title))) unique.set(key(title), title);
   return [...unique.values()].sort((a, b) => a.localeCompare(b));

@@ -5,6 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { SignJWT } = require('jose');
+const defaultNominees = require('../nominees-2026');
 
 async function setup(t) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'zeldone-test-'));
@@ -98,7 +99,9 @@ test('Telegram identity controls nominations, votes and organizer access', async
     assert.equal((await post('/api/reveal', { category, stage })).status, 401);
     assert.equal((await post('/api/reveal', { category, stage }, alice)).status, 403);
   }
-  assert.deepEqual((await post('/api/reveal', { category: 'narrative', stage: 'finalists' }, organizer)).body, { finalists: ['Story A', 'Story B'] });
+  assert.deepEqual((await post('/api/reveal', { category: 'narrative', stage: 'finalists' }, organizer)).body, {
+    finalists: [...defaultNominees.narrative, 'Story A', 'Story B'].sort((a, b) => a.localeCompare(b))
+  });
   assert.deepEqual((await post('/api/reveal', { category, stage: 'finalists' }, organizer)).body, { finalists: ['Alpha', 'Beta'] });
   assert.deepEqual((await post('/api/reveal', { category, stage: 'winner' }, organizer)).body.winners, [
     { title: 'Alpha', votes: 1, percentage: 50, rank: 1 },
@@ -140,7 +143,8 @@ test('legacy unauthenticated records are not counted as candidates or votes', as
   const organizer = (await login(1)).cookie;
   await post('/api/proposal', { category: 'game-of-the-year', title: 'New game' }, organizer);
   await post('/api/phase', { phase: 'vote' }, organizer);
-  assert.deepEqual((await get('/api/state')).body.categories[0].candidates, ['New game']);
+  assert.deepEqual((await get('/api/state')).body.categories[0].candidates,
+    [...defaultNominees['game-of-the-year'], 'New game'].sort((a, b) => a.localeCompare(b)));
   await post('/api/phase', { phase: 'presentation' }, organizer);
   assert.deepEqual((await post('/api/reveal', { category: 'game-of-the-year', stage: 'winner' }, organizer)).body.winners, []);
 });
@@ -177,6 +181,75 @@ test('category changes retain old records and allow nominations for Best Retroga
   assert.equal(stored.proposals.narrative['telegram:account-1'], 'Existing story');
   assert.equal((await post('/api/phase', { phase: 'vote' }, organizer)).status, 200);
   assert.deepEqual((await get('/api/state')).body.categories.find(category => category.id === 'retrogame').candidates, ['A classic']);
+});
+
+test('default nominees merge with existing data without creating proposals or votes', async t => {
+  const { directory, login, post, get } = await setup(t);
+  const dataPath = path.join(directory, 'awards.json');
+  const original = {
+    phase: 'vote',
+    proposals: {
+      'game-of-the-year': { 'telegram:account-2': 'grand theft auto vi', 'telegram:account-3': 'Friends game' },
+      retrogame: { 'telegram:account-2': 'A classic' }
+    },
+    votes: { 'game-of-the-year': { 'telegram:account-3': 'Friends game' } }
+  };
+  fs.writeFileSync(dataPath, JSON.stringify(original));
+  const organizer = (await login(1)).cookie;
+  const alice = (await login(2)).cookie;
+  const state = (await get('/api/state', alice)).body;
+  const goty = state.categories.find(item => item.id === 'game-of-the-year');
+  assert.equal(goty.proposal, 'grand theft auto vi');
+  assert.equal(goty.vote, '');
+  assert.equal(goty.candidates.filter(title => title.toLowerCase() === 'grand theft auto vi').length, 1);
+  assert.ok(goty.candidates.includes('Friends game'));
+  assert.deepEqual(state.categories.find(item => item.id === 'retrogame').candidates, ['A classic']);
+  assert.deepEqual(JSON.parse(fs.readFileSync(dataPath, 'utf8')), original);
+  assert.deepEqual((await get('/api/state', alice)).body.categories, state.categories);
+  assert.deepEqual(JSON.parse(fs.readFileSync(dataPath, 'utf8')), original);
+
+  assert.equal((await post('/api/vote', { category: 'game-of-the-year', title: 'Grand Theft Auto VI' }, alice)).status, 200);
+  assert.equal((await post('/api/vote', { category: 'mobile', title: 'Pokémon Champions' }, alice)).status, 200);
+  assert.equal((await post('/api/phase', { phase: 'presentation' }, organizer)).status, 200);
+  const winners = (await post('/api/reveal', { category: 'game-of-the-year', stage: 'winner' }, organizer)).body.winners;
+  assert.deepEqual(winners, [
+    { title: 'Friends game', votes: 1, percentage: 50, rank: 1 },
+    { title: 'grand theft auto vi', votes: 1, percentage: 50, rank: 1 }
+  ]);
+  assert.deepEqual((await post('/api/reveal', { category: 'mobile', stage: 'winner' }, organizer)).body.winners,
+    [{ title: 'Pokémon Champions', votes: 1, percentage: 100, rank: 1 }]);
+  assert.deepEqual((await post('/api/reveal', { category: 'narrative', stage: 'winner' }, organizer)).body.winners, []);
+  const stored = JSON.parse(fs.readFileSync(dataPath, 'utf8'));
+  assert.deepEqual(stored.proposals, original.proposals);
+  assert.equal(stored.votes['game-of-the-year']['telegram:account-3'], 'Friends game');
+  assert.equal(stored.votes['game-of-the-year']['telegram:account-2'], 'grand theft auto vi');
+  assert.deepEqual(stored.votes.mobile, { 'telegram:account-2': 'Pokémon Champions' });
+
+  const { createServer } = require('../server');
+  const restarted = createServer();
+  await new Promise(resolve => restarted.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => restarted.close(resolve)));
+  const response = await fetch(`http://127.0.0.1:${restarted.address().port}/api/state`);
+  const afterRestart = await response.json();
+  assert.deepEqual(afterRestart.categories.find(item => item.id === 'game-of-the-year').candidates, goty.candidates);
+  assert.deepEqual(JSON.parse(fs.readFileSync(dataPath, 'utf8')), stored);
+});
+
+test('2026 defaults cover matching categories only and leave Retrogame for the group', async t => {
+  const { get, login, post } = await setup(t);
+  const organizer = (await login(1)).cookie;
+  await post('/api/phase', { phase: 'vote' }, organizer);
+  const state = (await get('/api/state')).body;
+  const counts = {
+    'game-of-the-year': 6, ongoing: 5, mobile: 5, 'score-music': 5, 'art-direction': 5,
+    narrative: 5, 'audio-design': 5, independent: 5, community: 5, multiplayer: 6,
+    'debut-indie': 5, rpg: 5, 'action-adventure': 6, action: 5, fighting: 5,
+    family: 5, 'sim-strategy': 5, 'sports-racing': 5, 'game-direction': 5,
+    performance: 5, 'vr-ar': 5, retrogame: 0
+  };
+  assert.deepEqual(Object.fromEntries(state.categories.map(item => [item.id, item.candidates.length])), counts);
+  assert.ok(state.categories.find(item => item.id === 'performance').candidates.includes('Patrick Gibson as James Bond (007 First Light)'));
+  assert.ok(state.categories.find(item => item.id === 'mobile').candidates.includes('Pokémon Champions'));
 });
 
 test('callback failures log useful reasons without logging callback values', async t => {
