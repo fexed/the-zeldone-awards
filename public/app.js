@@ -79,7 +79,7 @@ function render() {
   app.innerHTML = `
     <div class="journey"><div class="journey-label">CURRENT<br><strong>EDITION</strong></div><div class="progress">${progress()}</div><button class="text-button" id="refresh" title="Refresh the current phase">↻ <span>Refresh</span></button></div>
     ${state.phase === 'presentation' ? `
-      <section class="show-ready"><div><div class="eyebrow">CURRENT EDITION</div><h2>Presentation</h2><p>Reveal the results category by category.</p>${identityCard()}<button class="primary" id="start-show">Start the presentation <span>↗</span></button></div><div class="show-icon">✦</div></section>
+      <section class="show-ready"><div><div class="eyebrow">CURRENT EDITION</div><h2>Presentation</h2><p>${state.auth.user?.organizer ? 'Reveal the results category by category.' : 'The organizer will present the results.'}</p>${identityCard()}${state.auth.user?.organizer ? '<button class="primary" id="start-show">Start the presentation <span>↗</span></button>' : ''}</div><div class="show-icon">✦</div></section>
     ` : `
       <section class="content">
         <div class="section-top"><div><div class="eyebrow">CURRENT EDITION</div><h2>${isProposal ? 'Nominations' : 'Voting'}</h2><p>${isProposal ? 'Nominate one game per category.' : 'Choose one nominee per category.'}</p></div><div class="section-counter"><strong>${String(completed).padStart(2, '0')}<small> / ${state.categories.length}</small></strong><span>${isProposal ? 'NOMINATED' : 'VOTED'}</span></div></div>

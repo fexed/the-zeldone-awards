@@ -4,15 +4,15 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
+function element() {
+  return {
+    innerHTML: '', className: '', attributes: {}, listeners: {},
+    addEventListener(name, callback) { this.listeners[name] = callback; },
+    setAttribute(name, value) { this.attributes[name] = value; },
+    removeAttribute(name) { delete this.attributes[name]; }
+  };
+}
 test('2025 archive contains the supplied results and does not change current picks', async () => {
-  function element() {
-    return {
-      innerHTML: '', className: '', attributes: {}, listeners: {},
-      addEventListener(name, callback) { this.listeners[name] = callback; },
-      setAttribute(name, value) { this.attributes[name] = value; },
-      removeAttribute(name) { delete this.attributes[name]; }
-    };
-  }
   const elements = {
     '#app': element(), '#toast': element(), '#current-edition': element(), '#archive-edition': element()
   };
@@ -64,4 +64,40 @@ test('2025 archive contains the supplied results and does not change current pic
   assert.equal(requests.length, 2);
   assert.equal(requests[1][1].method, undefined, 'returning to current edition only reads state');
   assert.equal(elements['#current-edition'].attributes['aria-current'], 'page');
+});
+
+test('only organizers see phase and presentation controls', async () => {
+  const elements = {
+    '#app': element(), '#toast': element(), '#current-edition': element(), '#archive-edition': element()
+  };
+  const state = {
+    phase: 'proposal', auth: { configured: true, user: { id: '1', name: 'Organizer', organizer: true } },
+    categories: [{ id: 'game-of-the-year', name: 'Game of the Year', proposal: '', vote: '', candidates: [] }]
+  };
+  const context = {
+    document: { querySelector: selector => elements[selector], addEventListener() {} },
+    location: { search: '' }, history: { replaceState() {} }, URLSearchParams,
+    fetch: async () => ({ ok: true, json: async () => state }),
+    setTimeout, clearTimeout, console
+  };
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8'), context);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(elements['#app'].innerHTML, /id="advance-phase"/);
+  assert.match(elements['#app'].innerHTML, /name="title"[^>]* required >/);
+  state.auth.user.organizer = false;
+  elements['#current-edition'].listeners.click();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.doesNotMatch(elements['#app'].innerHTML, /id="advance-phase"/);
+  state.phase = 'presentation';
+  elements['#current-edition'].listeners.click();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.doesNotMatch(elements['#app'].innerHTML, /id="start-show"/);
+  state.auth.user = null;
+  elements['#current-edition'].listeners.click();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.doesNotMatch(elements['#app'].innerHTML, /id="start-show"/);
+  state.auth.user = { id: '1', name: 'Organizer', organizer: true };
+  elements['#current-edition'].listeners.click();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(elements['#app'].innerHTML, /id="start-show"/);
 });

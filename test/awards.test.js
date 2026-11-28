@@ -75,12 +75,14 @@ test('Telegram identity controls nominations, votes and organizer access', async
   assert.equal(logo.headers.get('content-type'), 'image/png');
   assert.ok((await logo.arrayBuffer()).byteLength > 0);
   assert.equal((await post('/api/proposal', { category, title: 'Alpha' })).status, 401);
+  assert.equal((await post('/api/phase', { phase: 'vote' })).status, 401);
   assert.equal((await post('/api/phase', { phase: 'vote' }, alice)).status, 403);
   assert.equal((await post('/api/phase', { phase: 'vote' }, organizer, 'https://attacker.example')).status, 403);
   assert.equal((await post('/api/proposal', { category, title: 'Alpha', member: 'somebody-else' }, alice)).status, 200);
   assert.equal((await post('/api/proposal', { category, title: 'Beta' }, bob)).status, 200);
   assert.equal((await post('/api/proposal', { category: 'narrative', title: 'Story A' }, alice)).status, 200);
   assert.equal((await post('/api/proposal', { category: 'narrative', title: 'Story B' }, bob)).status, 200);
+  assert.equal((await post('/api/proposal', { category: 'audio-design', title: 'Organizer pick' }, organizer)).status, 200);
   assert.equal((await get('/api/state?member=somebody-else', alice)).body.categories[0].proposal, 'Alpha');
   assert.equal((await post('/api/phase', { phase: 'vote' }, organizer)).status, 200);
   assert.equal((await post('/api/vote', { category, title: 'not nominated' }, alice)).status, 400);
@@ -88,11 +90,17 @@ test('Telegram identity controls nominations, votes and organizer access', async
   assert.equal((await post('/api/vote', { category, title: 'Alpha', member: 'different-forgery' }, aliceSecondSession)).status, 200);
   assert.equal((await post('/api/vote', { category, title: 'Beta' }, bob)).status, 200);
   assert.equal((await post('/api/vote', { category: 'narrative', title: 'Story A' }, alice)).status, 200);
+  assert.equal((await post('/api/vote', { category: 'audio-design', title: 'Organizer pick' }, organizer)).status, 200);
   assert.equal((await get('/api/state', alice)).body.categories[0].vote, 'Alpha');
+  assert.equal((await get('/api/state', organizer)).body.categories.find(item => item.id === 'audio-design').vote, 'Organizer pick');
   assert.equal((await post('/api/phase', { phase: 'presentation' }, organizer)).status, 200);
-  assert.deepEqual((await post('/api/reveal', { category: 'narrative', stage: 'finalists' })).body, { finalists: ['Story A', 'Story B'] });
-  assert.deepEqual((await post('/api/reveal', { category, stage: 'finalists' })).body, { finalists: ['Alpha', 'Beta'] });
-  assert.deepEqual((await post('/api/reveal', { category, stage: 'winner' })).body.winners, [
+  for (const stage of ['candidates', 'finalists', 'winner']) {
+    assert.equal((await post('/api/reveal', { category, stage })).status, 401);
+    assert.equal((await post('/api/reveal', { category, stage }, alice)).status, 403);
+  }
+  assert.deepEqual((await post('/api/reveal', { category: 'narrative', stage: 'finalists' }, organizer)).body, { finalists: ['Story A', 'Story B'] });
+  assert.deepEqual((await post('/api/reveal', { category, stage: 'finalists' }, organizer)).body, { finalists: ['Alpha', 'Beta'] });
+  assert.deepEqual((await post('/api/reveal', { category, stage: 'winner' }, organizer)).body.winners, [
     { title: 'Alpha', votes: 1, percentage: 50, rank: 1 },
     { title: 'Beta', votes: 1, percentage: 50, rank: 1 }
   ]);
@@ -134,7 +142,7 @@ test('legacy unauthenticated records are not counted as candidates or votes', as
   await post('/api/phase', { phase: 'vote' }, organizer);
   assert.deepEqual((await get('/api/state')).body.categories[0].candidates, ['New game']);
   await post('/api/phase', { phase: 'presentation' }, organizer);
-  assert.deepEqual((await post('/api/reveal', { category: 'game-of-the-year', stage: 'winner' })).body.winners, []);
+  assert.deepEqual((await post('/api/reveal', { category: 'game-of-the-year', stage: 'winner' }, organizer)).body.winners, []);
 });
 
 test('callback failures log useful reasons without logging callback values', async t => {

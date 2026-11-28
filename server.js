@@ -124,10 +124,11 @@ async function handle(req, res) {
         return send(res, 200, { ok: true });
       }
       const user = auth.user(req);
-      if (['/api/proposal', '/api/vote', '/api/phase'].includes(url.pathname) && !user) {
+      if (['/api/proposal', '/api/vote', '/api/phase', '/api/reveal'].includes(url.pathname) && !user) {
         return send(res, 401, { error: 'Sign in with Telegram first.' });
       }
       if (url.pathname === '/api/phase' && !user.organizer) return send(res, 403, { error: 'Only an organizer can change the phase.' });
+      if (url.pathname === '/api/reveal' && !user.organizer) return send(res, 403, { error: 'Only an organizer can run the presentation.' });
       const body = await requestBody(req);
       const data = load();
       if (url.pathname === '/api/phase') {
