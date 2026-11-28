@@ -106,12 +106,28 @@ function categoryCard(category, index) {
       : `<select name="title" aria-label="Vote for ${escapeHtml(category.name)}" required ${disabled || !category.candidates.length ? 'disabled' : ''}><option value="">${category.candidates.length ? 'Choose a nominee...' : 'No nominations yet'}</option>${category.candidates.map(title => `<option value="${escapeHtml(title)}" ${selected === title ? 'selected' : ''}>${escapeHtml(title)}</option>`).join('')}</select>`}
     <button class="pick-button ${selected ? 'saved' : ''}" ${disabled || (!nominated && !category.candidates.length) ? 'disabled' : ''}>${selected ? '✓ Saved' : 'Save'} <span>↗</span></button></form></article>`;
 }
+function presentationCategories() {
+  return [
+    ...state.categories.filter(category => category.id !== 'game-of-the-year'),
+    ...state.categories.filter(category => category.id === 'game-of-the-year')
+  ];
+}
+function updatePickButton(form) {
+  const category = state.categories.find(item => item.id === form.dataset.category);
+  if (!category) return;
+  const saved = state.phase === 'proposal' ? category.proposal : category.vote;
+  const current = form.elements.namedItem('title').value.trim().replace(/\s+/g, ' ');
+  const button = form.querySelector('.pick-button');
+  const matches = Boolean(saved && current === saved);
+  button.classList.toggle('saved', matches);
+  button.innerHTML = `${matches ? '✓ Saved' : 'Save'} <span>↗</span>`;
+}
 async function showStage(index, step) {
   if (navigating) return;
   navigating = true;
   try {
     const stage = ['candidates', 'finalists', 'winner'][step];
-    const data = await api('/api/reveal', { category: state.categories[index].id, stage });
+    const data = await api('/api/reveal', { category: presentationCategories()[index].id, stage });
     categoryIndex = index;
     revealStep = step;
     revealData = data;
@@ -120,7 +136,7 @@ async function showStage(index, step) {
   } finally { navigating = false; }
 }
 function renderPresentation() {
-  const category = state.categories[categoryIndex];
+  const category = presentationCategories()[categoryIndex];
   const stages = ['THE NOMINEES', 'THE TOP THREE', 'THE WINNER'];
   let content = '';
   if (revealStep === 0) {
@@ -149,16 +165,41 @@ async function run(action) {
 }
 app.addEventListener('submit', event => {
   event.preventDefault();
+  const form = event.target;
   run(async () => {
-    if (event.target.classList.contains('pick-form')) {
+    if (form.classList.contains('pick-form')) {
       if (!state.auth.user) throw new Error('Sign in with Telegram first.');
-      const title = new FormData(event.target).get('title');
-      await api(state.phase === 'proposal' ? '/api/proposal' : '/api/vote', { title, category: event.target.dataset.category });
-      await refresh();
-      notify('Your pick is saved.');
+      const phase = state.phase;
+      const userId = state.auth.user.id;
+      const title = new FormData(form).get('title');
+      const button = form.querySelector('.pick-button');
+      if (button.disabled) return;
+      button.disabled = true;
+      try {
+        const result = await api(phase === 'proposal' ? '/api/proposal' : '/api/vote', { title, category: form.dataset.category });
+        if (state.phase === phase && state.auth.user?.id === userId) {
+          const category = state.categories.find(item => item.id === form.dataset.category);
+          if (category) category[phase === 'proposal' ? 'proposal' : 'vote'] = result.title;
+          if (form.isConnected) updatePickButton(form);
+          const counter = document.querySelector('.section-counter strong');
+          if (counter) {
+            const completed = state.categories.filter(item => phase === 'proposal' ? item.proposal : item.vote).length;
+            counter.innerHTML = `${String(completed).padStart(2, '0')}<small> / ${state.categories.length}</small>`;
+          }
+        }
+        notify('Your pick is saved.');
+      } finally {
+        button.disabled = false;
+      }
     }
   });
 });
+for (const eventName of ['input', 'change']) {
+  app.addEventListener(eventName, event => {
+    const form = event.target.closest('.pick-form');
+    if (form) updatePickButton(form);
+  });
+}
 app.addEventListener('click', event => {
   const button = event.target.closest('button');
   if (!button) return;

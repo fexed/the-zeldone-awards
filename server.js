@@ -6,28 +6,27 @@ const { createAuth } = require('./auth');
 
 const categories = [
   ['game-of-the-year', 'Game of the Year', 'The one that had it all.'],
-  ['game-direction', 'Best Game Direction', 'A singular creative vision.'],
-  ['narrative', 'Best Narrative', 'A story that stayed with you.'],
-  ['art-direction', 'Best Art Direction', 'A world worth looking at.'],
-  ['score-music', 'Best Score and Music', 'The soundtrack to your year.'],
-  ['audio-design', 'Best Audio Design', 'Every sound in its right place.'],
-  ['performance', 'Best Performance', 'A character brought to life.'],
-  ['independent', 'Best Independent Game', 'Big ideas, independent spirit.'],
-  ['debut-indie', 'Best Debut Indie Game', 'A first impression to remember.'],
   ['ongoing', 'Best Ongoing Game', 'The game that kept giving.'],
-  ['community', 'Best Community Support', 'For the players, with the players.'],
   ['mobile', 'Best Mobile Game', 'Great games, wherever you are.'],
-  ['vr-ar', 'Best VR / AR Game', 'A different kind of immersion.'],
-  ['accessibility', 'Innovation in Accessibility', 'Making play more accessible.'],
-  ['action', 'Best Action Game', 'For the thrill of the fight.'],
-  ['action-adventure', 'Best Action / Adventure', 'An adventure worth taking.'],
+  ['score-music', 'Best Score and Music', 'The soundtrack to your year.'],
+  ['art-direction', 'Best Art Direction', 'A world worth looking at.'],
+  ['narrative', 'Best Narrative', 'A story that stayed with you.'],
+  ['audio-design', 'Best Audio Design', 'Every sound in its right place.'],
+  ['independent', 'Best Independent Game', 'Big ideas, independent spirit.'],
+  ['community', 'Best Community Support', 'For the players, with the players.'],
+  ['multiplayer', 'Best Multiplayer Game', 'Made for playing together.'],
+  ['debut-indie', 'Best Debut Indie Game', 'A first impression to remember.'],
   ['rpg', 'Best Role Playing Game', 'Become someone else.'],
+  ['action-adventure', 'Best Action / Adventure', 'An adventure worth taking.'],
+  ['action', 'Best Action Game', 'For the thrill of the fight.'],
   ['fighting', 'Best Fighting Game', 'One more round.'],
   ['family', 'Best Family Game', 'Better together.'],
   ['sim-strategy', 'Best Sim / Strategy Game', 'One more turn.'],
   ['sports-racing', 'Best Sports / Racing Game', 'The spirit of competition.'],
-  ['multiplayer', 'Best Multiplayer Game', 'Made for playing together.'],
-  ['games-for-impact', 'Games for Impact', 'Games with something to say.']
+  ['game-direction', 'Best Game Direction', 'A singular creative vision.'],
+  ['performance', 'Best Performance', 'A character brought to life.'],
+  ['vr-ar', 'Best VR / AR Game', 'A different kind of immersion.'],
+  ['retrogame', 'Best Retrogame', 'A classic worth revisiting.']
 ].map(([id, name, description]) => ({ id, name, description }));
 const phases = ['proposal', 'vote', 'presentation'];
 const dataFile = process.env.AWARDS_DATA_FILE || path.join(__dirname, 'data', 'awards.json');

@@ -101,3 +101,110 @@ test('only organizers see phase and presentation controls', async () => {
   await new Promise(resolve => setImmediate(resolve));
   assert.match(elements['#app'].innerHTML, /id="start-show"/);
 });
+
+test('presentation reveals Game of the Year last, including when navigating back', async () => {
+  const elements = {
+    '#app': element(), '#toast': element(), '#current-edition': element(), '#archive-edition': element()
+  };
+  const state = {
+    phase: 'presentation', auth: { configured: true, user: { id: '1', name: 'Organizer', organizer: true } },
+    categories: [
+      { id: 'game-of-the-year', name: 'Game of the Year' },
+      { id: 'narrative', name: 'Best Narrative' },
+      { id: 'retrogame', name: 'Best Retrogame' }
+    ]
+  };
+  const calls = [];
+  const context = vm.createContext({
+    document: { querySelector: selector => elements[selector], addEventListener() {} },
+    location: { search: '' }, history: { replaceState() {} }, URLSearchParams,
+    fetch: async (url, options) => {
+      if (url === '/api/state') return { ok: true, json: async () => state };
+      const request = JSON.parse(options.body);
+      calls.push(request);
+      return { ok: true, json: async () => ({ candidates: [], finalists: [], winners: [], results: [] }) };
+    },
+    setTimeout, clearTimeout, console
+  });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8'), context);
+  await new Promise(resolve => setImmediate(resolve));
+  await vm.runInContext('showStage(0, 0)', context);
+  for (let i = 0; i < 8; i++) await vm.runInContext('advance()', context);
+  assert.deepEqual(calls.filter(call => call.stage === 'candidates').map(call => call.category), ['narrative', 'retrogame', 'game-of-the-year']);
+  assert.equal(calls.at(-1).category, 'game-of-the-year');
+  assert.equal(calls.at(-1).stage, 'winner');
+  await vm.runInContext('previous()', context);
+  await vm.runInContext('previous()', context);
+  await vm.runInContext('previous()', context);
+  assert.equal(calls.at(-1).category, 'retrogame');
+  assert.equal(calls.at(-1).stage, 'winner');
+});
+
+for (const phase of ['vote', 'proposal']) {
+  test(`saving a ${phase} preserves other drafts and edits made while saving`, async () => {
+    const app = element();
+    const counter = element();
+    const elements = {
+      '#app': app, '#toast': element(), '#current-edition': element(), '#archive-edition': element(),
+      '.section-counter strong': counter
+    };
+    const state = {
+      phase, auth: { configured: true, user: { id: '1', name: 'Player', organizer: false } },
+      categories: [
+        { id: 'one', name: 'One', proposal: '', vote: '', candidates: ['First', 'Changed'] },
+        { id: 'two', name: 'Two', proposal: '', vote: '', candidates: ['Second'] }
+      ]
+    };
+    function form(id, value) {
+      const input = { value };
+      const button = { disabled: false, innerHTML: '', classList: { toggle(name, on) { this[name] = on; } } };
+      return {
+        dataset: { category: id }, isConnected: true, input, button,
+        classList: { contains: name => name === 'pick-form' },
+        elements: { namedItem: () => input }, querySelector: () => button
+      };
+    }
+    const first = form('one', 'First');
+    const second = form('two', 'Second');
+    let finishSave;
+    const requests = [];
+    const context = vm.createContext({
+      document: { querySelector: selector => elements[selector], addEventListener() {} },
+      location: { search: '' }, history: { replaceState() {} }, URLSearchParams,
+      FormData: class { constructor(form) { this.form = form; } get() { return this.form.input.value; } },
+      fetch: async (url, options) => {
+        requests.push({ url, options });
+        if (url === '/api/state') return { ok: true, json: async () => state };
+        const title = JSON.parse(options.body).title;
+        return new Promise(resolve => { finishSave = () => resolve({ ok: true, json: async () => ({ title }) }); });
+      },
+      setTimeout: () => 1, clearTimeout() {}, console
+    });
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8'), context);
+    await new Promise(resolve => setImmediate(resolve));
+    const initialHtml = app.innerHTML;
+    app.listeners.submit({ target: first, preventDefault() {} });
+    assert.equal(first.button.disabled, true);
+    first.input.value = 'Changed';
+    app.listeners.change({ target: { closest: () => first } });
+    finishSave();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(first.input.value, 'Changed');
+    assert.equal(second.input.value, 'Second');
+    assert.equal(app.innerHTML, initialHtml, 'saving does not redraw the other forms');
+    assert.equal(first.button.disabled, false);
+    assert.match(first.button.innerHTML, /^Save /);
+    assert.equal(state.categories[0][phase === 'vote' ? 'vote' : 'proposal'], 'First');
+    assert.equal(state.categories[1][phase === 'vote' ? 'vote' : 'proposal'], '');
+    assert.equal(counter.innerHTML, '01<small> / 2</small>');
+    assert.equal(requests.filter(request => request.url === '/api/state').length, 1);
+    assert.equal(requests[1].url, phase === 'vote' ? '/api/vote' : '/api/proposal');
+    app.listeners.submit({ target: second, preventDefault() {} });
+    finishSave();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(first.input.value, 'Changed');
+    assert.equal(state.categories[1][phase === 'vote' ? 'vote' : 'proposal'], 'Second');
+    assert.equal(counter.innerHTML, '02<small> / 2</small>');
+    assert.match(second.button.innerHTML, /^✓ Saved /);
+  });
+}

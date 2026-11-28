@@ -145,6 +145,40 @@ test('legacy unauthenticated records are not counted as candidates or votes', as
   assert.deepEqual((await post('/api/reveal', { category: 'game-of-the-year', stage: 'winner' }, organizer)).body.winners, []);
 });
 
+test('category changes retain old records and allow nominations for Best Retrogame', async t => {
+  const { directory, login, post, get } = await setup(t);
+  const oldProposals = { 'telegram:account-1': 'Old nomination' };
+  const oldVotes = { 'telegram:account-1': 'Old nomination' };
+  const dataPath = path.join(directory, 'awards.json');
+  fs.writeFileSync(dataPath, JSON.stringify({
+    phase: 'proposal',
+    proposals: { accessibility: oldProposals, 'games-for-impact': oldProposals, narrative: { 'telegram:account-1': 'Existing story' } },
+    votes: { accessibility: oldVotes, 'games-for-impact': oldVotes }
+  }));
+  const organizer = (await login(1)).cookie;
+  const before = (await get('/api/state', organizer)).body;
+  const ids = before.categories.map(category => category.id);
+  assert.deepEqual(ids, [
+    'game-of-the-year', 'ongoing', 'mobile', 'score-music', 'art-direction', 'narrative',
+    'audio-design', 'independent', 'community', 'multiplayer', 'debut-indie', 'rpg',
+    'action-adventure', 'action', 'fighting', 'family', 'sim-strategy', 'sports-racing',
+    'game-direction', 'performance', 'vr-ar', 'retrogame'
+  ]);
+  assert.ok(!ids.includes('accessibility'));
+  assert.ok(!ids.includes('games-for-impact'));
+  assert.equal(before.categories.find(category => category.id === 'narrative').proposal, 'Existing story');
+  assert.equal((await post('/api/proposal', { category: 'accessibility', title: 'Ignored' }, organizer)).status, 400);
+  assert.equal((await post('/api/proposal', { category: 'retrogame', title: 'A classic' }, organizer)).status, 200);
+  const stored = JSON.parse(fs.readFileSync(dataPath, 'utf8'));
+  assert.deepEqual(stored.proposals.accessibility, oldProposals);
+  assert.deepEqual(stored.proposals['games-for-impact'], oldProposals);
+  assert.deepEqual(stored.votes.accessibility, oldVotes);
+  assert.deepEqual(stored.votes['games-for-impact'], oldVotes);
+  assert.equal(stored.proposals.narrative['telegram:account-1'], 'Existing story');
+  assert.equal((await post('/api/phase', { phase: 'vote' }, organizer)).status, 200);
+  assert.deepEqual((await get('/api/state')).body.categories.find(category => category.id === 'retrogame').candidates, ['A classic']);
+});
+
 test('callback failures log useful reasons without logging callback values', async t => {
   const { base, login } = await setup(t);
   const warnings = [];
