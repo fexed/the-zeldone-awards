@@ -102,16 +102,21 @@ function renderNomineeReview() {
   const canRemove = nomineeReview.phase === 'proposal';
   app.innerHTML = `<section class="content nominee-review"><div class="section-top"><div><div class="eyebrow">HOST CONTROLS</div><h2>Review nominees</h2><p>${locked ? 'Nominees are locked during the presentation.' : canRemove ? 'Rename or remove nominees before voting begins.' : 'Rename nominees while voting is open. Removals are locked.'}</p></div><button class="outline" id="back-from-nominees">Back</button></div>
     ${nomineeReview.categories.map(category => `<section class="review-category"><h3>${escapeHtml(category.name)}</h3>${category.candidates.length ? category.candidates.map(title => {
-      const coverId = category.coverOverrides?.[title] || '';
-      return `<div class="nominee-entry"><form class="nominee-edit" data-category="${escapeHtml(category.id)}" data-title="${escapeHtml(title)}">${coverMarkup(title, 'review-cover', coverId)}<input name="title" value="${escapeHtml(title)}" maxlength="120" aria-label="Nominee in ${escapeHtml(category.name)}" required ${locked ? 'disabled' : ''}><button class="outline" ${locked ? 'disabled' : ''}>Rename</button><button type="button" class="outline remove-nominee" ${canRemove ? '' : 'disabled'}>Remove</button></form>
-        <form class="nominee-cover-form" data-category="${escapeHtml(category.id)}" data-title="${escapeHtml(title)}"><label>Voting cover <input name="identifier" value="${coverId}" placeholder="Steam app ID or store link" aria-label="Steam app ID or store link for ${escapeHtml(title)}" required ${locked ? 'disabled' : ''}></label><button class="outline" ${locked ? 'disabled' : ''}>Set cover</button><button type="button" class="outline clear-cover" ${!coverId || locked ? 'disabled' : ''}>Use automatic</button></form></div>`;
+      const coverOverride = category.coverOverrides?.[title] ?? '';
+      return `<div class="nominee-entry"><form class="nominee-edit" data-category="${escapeHtml(category.id)}" data-title="${escapeHtml(title)}">${coverMarkup(title, 'review-cover', coverOverride)}<input name="title" value="${escapeHtml(title)}" maxlength="120" aria-label="Nominee in ${escapeHtml(category.name)}" required ${locked ? 'disabled' : ''}><button class="outline" ${locked ? 'disabled' : ''}>Rename</button><button type="button" class="outline remove-nominee" ${canRemove ? '' : 'disabled'}>Remove</button></form>
+        <form class="nominee-cover-form" data-category="${escapeHtml(category.id)}" data-title="${escapeHtml(title)}"><label>Voting cover <input name="identifier" value="${escapeHtml(coverOverride)}" placeholder="Steam ID or direct HTTPS image URL" aria-label="Steam app ID, store link or image URL for ${escapeHtml(title)}" required ${locked ? 'disabled' : ''}></label><button class="outline" ${locked ? 'disabled' : ''}>Set cover</button><button type="button" class="outline clear-cover" ${!coverOverride || locked ? 'disabled' : ''}>Use automatic</button></form></div>`;
     }).join('') : '<p>No nominees yet.</p>'}</section>`).join('')}</section>`;
   loadCovers();
 }
 function coverMarkup(title, extraClass = '', overrideId = '') {
   const id = Number(overrideId);
   const validId = Number.isSafeInteger(id) && id > 0 ? id : '';
-  return `<span class="nominee-art ${extraClass}" data-cover-title="${escapeHtml(title)}" ${validId ? `data-cover-id="${validId}"` : ''}><span class="cover-placeholder" aria-hidden="true">✦</span></span>`;
+  const imageUrl = typeof overrideId === 'string' && overrideId.startsWith('https://') ? overrideId : '';
+  const overrideAttributes = [
+    validId ? `data-cover-id="${validId}"` : '',
+    imageUrl ? `data-cover-url="${escapeHtml(imageUrl)}"` : ''
+  ].filter(Boolean).join(' ');
+  return `<span class="nominee-art ${extraClass}" data-cover-title="${escapeHtml(title)}"${overrideAttributes ? ` ${overrideAttributes}` : ''}><span class="cover-placeholder" aria-hidden="true">✦</span></span>`;
 }
 function steamCoverUrl(id) {
   return Number.isSafeInteger(id) && id > 0
@@ -129,7 +134,9 @@ function loadCover(preview) {
   const title = preview.dataset.coverTitle;
   if (!title) return;
   const id = Number(preview.dataset.coverId);
-  const cover = Number.isSafeInteger(id) && id > 0 ? Promise.resolve(steamCoverUrl(id)) : lookupCover(title);
+  const directUrl = preview.dataset.coverUrl;
+  const cover = directUrl?.startsWith('https://') ? Promise.resolve(directUrl)
+    : Number.isSafeInteger(id) && id > 0 ? Promise.resolve(steamCoverUrl(id)) : lookupCover(title);
   cover.then(url => {
     if (!url || !preview.isConnected || preview.dataset.coverTitle !== title) return;
     preview.classList.add('has-cover');

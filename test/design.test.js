@@ -111,9 +111,17 @@ test('voting uses accessible nominee cards and organizer review hides results', 
   };
   const state = {
     phase: 'vote', auth: { configured: true, user: { id: '1', name: 'Organizer', organizer: true } },
-    categories: [{ id: 'retrogame', name: 'Best Retrogame', proposal: '', vote: 'Game A', candidates: ['Game A', 'Game B'], coverOverrides: { 'Game A': 456 } }]
+    categories: [{
+      id: 'retrogame', name: 'Best Retrogame', proposal: '', vote: 'Game A', candidates: ['Game A', 'Game B'],
+      coverOverrides: { 'Game A': 456, 'Game B': 'https://images.example.com/game.webp?size=large' }
+    }]
   };
-  const review = { phase: 'vote', categories: [{ id: 'retrogame', name: 'Best Retrogame', candidates: ['Game A', 'Game B'], coverOverrides: { 'Game A': 456 } }] };
+  const review = {
+    phase: 'vote', categories: [{
+      id: 'retrogame', name: 'Best Retrogame', candidates: ['Game A', 'Game B'],
+      coverOverrides: { 'Game A': 456, 'Game B': 'https://images.example.com/game.webp?size=large' }
+    }]
+  };
   const requests = [];
   const context = vm.createContext({
     document: { querySelector: selector => elements[selector], addEventListener() {} },
@@ -132,13 +140,15 @@ test('voting uses accessible nominee cards and organizer review hides results', 
   assert.match(html, /type="radio" name="title" value="Game A" checked required/);
   assert.match(html, /type="radio" name="title" value="Game B"/);
   assert.match(html, /class="nominee-art " data-cover-title="Game A" data-cover-id="456"/);
+  assert.match(html, /data-cover-title="Game B" data-cover-url="https:\/\/images\.example\.com\/game\.webp\?size=large"/);
   await vm.runInContext('openNomineeReview()', context);
   const reviewHtml = elements['#app'].innerHTML;
   assert.match(reviewHtml, /Review nominees/);
   assert.match(reviewHtml, /value="Game A"/);
   assert.match(reviewHtml, /class="outline remove-nominee"/);
   assert.match(reviewHtml, /class="nominee-art review-cover" data-cover-title="Game A" data-cover-id="456"/);
-  assert.match(reviewHtml, /name="identifier" value="456" placeholder="Steam app ID or store link"/);
+  assert.match(reviewHtml, /name="identifier" value="456" placeholder="Steam ID or direct HTTPS image URL"/);
+  assert.match(reviewHtml, /value="https:\/\/images\.example\.com\/game\.webp\?size=large"/);
   assert.match(reviewHtml, />Set cover<\/button>/);
   assert.match(reviewHtml, />Use automatic<\/button>/);
   assert.match(reviewHtml, /class="cover-placeholder"/);
@@ -155,6 +165,15 @@ test('voting uses accessible nominee cards and organizer review hides results', 
   assert.equal(preview.dataset.coverTitle, 'Game B');
   assert.match(preview.innerHTML, /https:\/\/covers\.example\/game\.jpg/);
   assert.ok(requests.includes('/api/cover?title=Game%20B'));
+
+  context.directPreview = {
+    dataset: { coverTitle: 'Game B', coverUrl: 'https://images.example.com/game.webp?size=large' },
+    isConnected: true, innerHTML: '', classList: { add() {} }
+  };
+  await vm.runInContext('loadCover(directPreview)', context);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(context.directPreview.innerHTML, /src="https:\/\/images\.example\.com\/game\.webp\?size=large"/);
+  assert.match(context.directPreview.innerHTML, /onerror=/);
 });
 
 test('nominee cover controls save a Steam ID or reset to automatic lookup', async () => {

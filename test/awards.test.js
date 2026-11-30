@@ -387,6 +387,19 @@ test('organizer can set, retain, and clear a validated nominee cover', async t =
   assert.equal((await post('/api/nominee-cover', {
     category: 'retrogame', title: 'Example game', action: 'set', identifier: 'https://evil.example/app/731'
   }, organizer)).status, 400);
+  for (const identifier of [
+    'http://images.example/game.jpg',
+    'https://user:pass@images.example/game.jpg',
+    'https://localhost/game.jpg',
+    'https://127.0.0.1/game.jpg',
+    'https://[::1]/game.jpg',
+    'https://images.example.internal/game.jpg',
+    'https://images.example:8443/game.jpg'
+  ]) {
+    assert.equal((await post('/api/nominee-cover', {
+      category: 'retrogame', title: 'Example game', action: 'set', identifier
+    }, organizer)).status, 400, identifier);
+  }
   assert.equal((await post('/api/nominee-cover', {
     category: 'retrogame', title: 'Example game', action: 'set', identifier: '999'
   }, organizer)).status, 400);
@@ -405,20 +418,28 @@ test('organizer can set, retain, and clear a validated nominee cover', async t =
   }, organizer)).status, 400);
   assert.deepEqual((await get('/api/nominees', organizer)).body.categories.find(item => item.id === 'retrogame').coverOverrides,
     { 'Example game': 731 });
+  const directUrl = 'https://images.example.com/covers/game%20art.webp?size=large';
+  assert.deepEqual(await post('/api/nominee-cover', {
+    category: 'retrogame', title: 'Example game', action: 'set', identifier: directUrl
+  }, organizer), { status: 200, body: { coverId: null, url: directUrl } });
+  assert.deepEqual(JSON.parse(fs.readFileSync(dataPath, 'utf8')).nomineeCovers.retrogame,
+    { 'example game': directUrl });
+  assert.deepEqual((await get('/api/nominees', organizer)).body.categories.find(item => item.id === 'retrogame').coverOverrides,
+    { 'Example game': directUrl });
   const saved = JSON.parse(fs.readFileSync(dataPath, 'utf8'));
   assert.deepEqual(saved.proposals.retrogame, { 'telegram:account-2': 'Example game' });
-  assert.deepEqual(saved.nomineeCovers.retrogame, { 'example game': 731 });
+  assert.deepEqual(saved.nomineeCovers.retrogame, { 'example game': directUrl });
   assert.deepEqual((await get('/api/nominees', organizer)).body.categories.find(item => item.id === 'retrogame').coverOverrides,
-    { 'Example game': 731 });
+    { 'Example game': directUrl });
 
   assert.equal((await post('/api/nominee', {
     category: 'retrogame', title: 'Example game', action: 'rename', newTitle: 'Renamed game'
   }, organizer)).status, 200);
   assert.deepEqual((await get('/api/nominees', organizer)).body.categories.find(item => item.id === 'retrogame').coverOverrides,
-    { 'Renamed game': 731 });
+    { 'Renamed game': directUrl });
   await post('/api/phase', { phase: 'vote' }, organizer);
   assert.deepEqual((await get('/api/state', member)).body.categories.find(item => item.id === 'retrogame').coverOverrides,
-    { 'Renamed game': 731 });
+    { 'Renamed game': directUrl });
   assert.equal((await post('/api/vote', { category: 'retrogame', title: 'Renamed game' }, member)).status, 200);
   assert.deepEqual((await post('/api/nominee-cover', {
     category: 'retrogame', title: 'Renamed game', action: 'clear'

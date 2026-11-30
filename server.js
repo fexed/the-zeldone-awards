@@ -1,5 +1,6 @@
 const http = require('node:http');
 const fs = require('node:fs');
+const net = require('node:net');
 const path = require('node:path');
 const { URL } = require('node:url');
 const { createAuth } = require('./auth');
@@ -50,23 +51,40 @@ function key(value) {
   return words.join(' ');
 }
 function memberKey(user) { return `telegram:${user.subject}`; }
-function coverId(value) {
-  let raw = value;
+function publicImageUrl(value) {
+  if (typeof value !== 'string' || value.length > 2048) throw new Error('Enter a direct HTTPS image URL.');
+  let url;
+  try { url = new URL(value.trim()); } catch { throw new Error('Enter a direct HTTPS image URL.'); }
+  const hostname = url.hostname.toLocaleLowerCase('en-US').replace(/\.$/, '');
+  const ipHost = hostname.replace(/^\[|\]$/g, '');
+  const reservedSuffixes = ['.localhost', '.local', '.internal', '.test', '.invalid', '.example', '.home', '.lan', '.arpa'];
+  if (url.protocol !== 'https:' || url.username || url.password || url.port ||
+    !hostname.includes('.') || net.isIP(ipHost) ||
+    hostname === 'localhost' || reservedSuffixes.some(suffix => hostname.endsWith(suffix))) {
+    throw new Error('Use an HTTPS image URL on a public domain, without credentials or a port.');
+  }
+  url.hash = '';
+  return url.href;
+}
+function parseCoverInput(value) {
   if (typeof value !== 'string') throw new Error('Enter a Steam app ID or Steam store URL.');
   const input = value.trim();
-  if (/^\d{1,10}$/.test(input)) raw = input;
-  else {
-    let url;
-    try { url = new URL(input); } catch { throw new Error('Enter a Steam app ID or Steam store URL.'); }
-    if (url.protocol !== 'https:' || url.hostname !== 'store.steampowered.com' || url.port ||
-      url.username || url.password) {
-      throw new Error('Only HTTPS Steam store app links are accepted.');
-    }
+  if (/^\d{1,10}$/.test(input)) return { id: checkedSteamId(input) };
+  let url;
+  try { url = new URL(input); } catch { throw new Error('Enter a Steam app ID, Steam store link or direct HTTPS image URL.'); }
+  if (url.protocol !== 'https:' || url.username || url.password || url.port) {
+    throw new Error('Use an HTTPS image URL without credentials or a port.');
+  }
+  const hostname = url.hostname.toLocaleLowerCase('en-US').replace(/\.$/, '');
+  if (hostname === 'store.steampowered.com') {
     const match = url.pathname.match(/^\/app\/(\d{1,10})(?:\/.*)?$/);
     if (!match) throw new Error('Enter a valid Steam store app link.');
-    raw = match[1];
+    return { id: checkedSteamId(match[1]) };
   }
-  const id = Number(raw);
+  return { url: publicImageUrl(input) };
+}
+function checkedSteamId(value) {
+  const id = Number(value);
   if (!Number.isSafeInteger(id) || id < 1) throw new Error('Enter a valid Steam app ID.');
   return id;
 }
@@ -106,7 +124,7 @@ function findCandidate(data, category, title) {
   const display = displayTitle(data, category, title);
   return display && candidates(data, category).find(candidate => key(candidate) === key(display));
 }
-function nomineeCoverId(data, category, title) {
+function nomineeCoverValue(data, category, title) {
   const covers = data.nomineeCovers?.[category] || {};
   const normalizedTitle = key(title);
   const aliases = rawCandidates(data, category).filter(raw => {
@@ -114,14 +132,17 @@ function nomineeCoverId(data, category, title) {
     return display && key(display) === normalizedTitle;
   });
   for (const alias of [...aliases.map(key), normalizedTitle]) {
-    const id = Number(covers[alias]);
-    if (Number.isSafeInteger(id) && id > 0) return id;
+    const value = covers[alias];
+    if (Number.isSafeInteger(value) && value > 0) return value;
+    if (typeof value === 'string') {
+      try { return publicImageUrl(value); } catch {}
+    }
   }
   return null;
 }
 function nomineeCoverMap(data, category) {
   return Object.fromEntries(candidates(data, category)
-    .map(title => [title, nomineeCoverId(data, category, title)])
+    .map(title => [title, nomineeCoverValue(data, category, title)])
     .filter(([, id]) => id !== null));
 }
 function categoryExists(id) { return categories.some(category => category.id === id); }
@@ -287,11 +308,12 @@ async function handle(req, res) {
           save(data);
           return send(res, 200, { coverId: null, url: null });
         }
-        const id = coverId(body.identifier);
-        const imageUrl = await validateSteamCover(id);
-        overrides[key(title)] = id;
+        const cover = parseCoverInput(body.identifier);
+        const imageUrl = cover.id ? await validateSteamCover(cover.id) : cover.url;
+        const override = cover.id || cover.url;
+        overrides[key(title)] = override;
         save(data);
-        return send(res, 200, { coverId: id, url: imageUrl });
+        return send(res, 200, { coverId: cover.id || null, url: imageUrl });
       }
       if (url.pathname === '/api/nominee') {
         if (data.phase === 'presentation') throw new Error('Nominees cannot be changed after the presentation starts.');
@@ -321,7 +343,7 @@ async function handle(req, res) {
           const display = displayTitle(data, body.category, title);
           return display && key(display) === key(old);
         });
-        const coverId = nomineeCoverId(data, body.category, old);
+        const cover = nomineeCoverValue(data, body.category, old);
         data.nomineeCovers ||= {};
         data.nomineeCovers[body.category] ||= {};
         const nomineeCovers = data.nomineeCovers[body.category];
@@ -334,9 +356,9 @@ async function handle(req, res) {
         if (body.action === 'remove') {
           for (const title of originals) delete nomineeCovers[key(title)];
           delete nomineeCovers[key(old)];
-        } else if (coverId !== null) {
-          for (const title of originals) nomineeCovers[key(title)] = coverId;
-          nomineeCovers[key(replacement)] = coverId;
+        } else if (cover !== null) {
+          for (const title of originals) nomineeCovers[key(title)] = cover;
+          nomineeCovers[key(replacement)] = cover;
         }
         save(data);
         return send(res, 200, { candidates: candidates(data, body.category) });
