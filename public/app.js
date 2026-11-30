@@ -9,6 +9,8 @@ let categoryIndex = 0;
 let revealStep = 0;
 let revealData = {};
 let navigating = false;
+const coverLookups = new Map();
+let coverObserver;
 const legacy2025 = [
   ['Best Ongoing', 'Helldivers 2'],
   ['Best Mobile', null],
@@ -93,12 +95,60 @@ function render() {
       </section>
     `}
     ${state.auth.user?.organizer ? `<section class="host-bar"><div><span class="host-icon">✧</span><div><strong>Host controls</strong><p>${state.phase === 'proposal' ? 'Close nominations and open voting.' : state.phase === 'vote' ? 'Close voting and open the presentation.' : 'The presentation is ready.'}</p></div></div><div class="host-actions"><button class="outline" id="manage-nominees">Review nominees</button>${state.phase !== 'presentation' ? `<button class="outline" id="advance-phase">${state.phase === 'proposal' ? 'Open voting' : 'Close voting & start the show'} <span>→</span></button>` : ''}</div></section>` : ''}`;
+  loadCovers();
 }
 function renderNomineeReview() {
   const locked = nomineeReview.phase === 'presentation';
   const canRemove = nomineeReview.phase === 'proposal';
   app.innerHTML = `<section class="content nominee-review"><div class="section-top"><div><div class="eyebrow">HOST CONTROLS</div><h2>Review nominees</h2><p>${locked ? 'Nominees are locked during the presentation.' : canRemove ? 'Rename or remove nominees before voting begins.' : 'Rename nominees while voting is open. Removals are locked.'}</p></div><button class="outline" id="back-from-nominees">Back</button></div>
-    ${nomineeReview.categories.map(category => `<section class="review-category"><h3>${escapeHtml(category.name)}</h3>${category.candidates.length ? category.candidates.map(title => `<form class="nominee-edit" data-category="${escapeHtml(category.id)}" data-title="${escapeHtml(title)}"><input name="title" value="${escapeHtml(title)}" maxlength="120" aria-label="Nominee in ${escapeHtml(category.name)}" required ${locked ? 'disabled' : ''}><button class="outline" ${locked ? 'disabled' : ''}>Rename</button><button type="button" class="outline remove-nominee" ${canRemove ? '' : 'disabled'}>Remove</button></form>`).join('') : '<p>No nominees yet.</p>'}</section>`).join('')}</section>`;
+    ${nomineeReview.categories.map(category => `<section class="review-category"><h3>${escapeHtml(category.name)}</h3>${category.candidates.length ? category.candidates.map(title => `<form class="nominee-edit" data-category="${escapeHtml(category.id)}" data-title="${escapeHtml(title)}">${coverMarkup(title, 'review-cover')}<input name="title" value="${escapeHtml(title)}" maxlength="120" aria-label="Nominee in ${escapeHtml(category.name)}" required ${locked ? 'disabled' : ''}><button class="outline" ${locked ? 'disabled' : ''}>Rename</button><button type="button" class="outline remove-nominee" ${canRemove ? '' : 'disabled'}>Remove</button></form>`).join('') : '<p>No nominees yet.</p>'}</section>`).join('')}</section>`;
+  loadCovers();
+}
+function coverMarkup(title, extraClass = '') {
+  return `<span class="nominee-art ${extraClass}" data-cover-title="${escapeHtml(title)}"><span class="cover-placeholder" aria-hidden="true">✦</span></span>`;
+}
+async function lookupCover(title) {
+  const cacheKey = title.trim().toLocaleLowerCase('en-US');
+  if (!coverLookups.has(cacheKey)) {
+    coverLookups.set(cacheKey, api(`/api/cover?title=${encodeURIComponent(title)}`).then(result => result.url).catch(() => null));
+  }
+  return coverLookups.get(cacheKey);
+}
+function loadCover(preview) {
+  const title = preview.dataset.coverTitle;
+  if (!title) return;
+  lookupCover(title).then(url => {
+    if (!url || !preview.isConnected || preview.dataset.coverTitle !== title) return;
+    preview.classList.add('has-cover');
+    preview.innerHTML = `<img src="${escapeHtml(url)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.parentElement.classList.remove('has-cover');this.remove()"><span class="cover-placeholder" aria-hidden="true">✦</span>`;
+  });
+}
+function loadCovers() {
+  if (!app.querySelectorAll) return;
+  if (coverObserver) coverObserver.disconnect();
+  const previews = app.querySelectorAll('.nominee-art');
+  if (typeof IntersectionObserver === 'undefined') {
+    previews.forEach(loadCover);
+    return;
+  }
+  coverObserver = new IntersectionObserver(entries => {
+    for (const entry of entries) {
+      if (!entry.isIntersecting) continue;
+      coverObserver.unobserve(entry.target);
+      loadCover(entry.target);
+    }
+  });
+  previews.forEach(preview => coverObserver.observe(preview));
+}
+function updateReviewCover(input) {
+  const form = input.closest('.nominee-edit');
+  const preview = form?.querySelector('.nominee-art');
+  if (!preview) return;
+  const title = input.value.trim();
+  preview.dataset.coverTitle = title;
+  preview.classList.remove('has-cover');
+  preview.innerHTML = '<span class="cover-placeholder" aria-hidden="true">✦</span>';
+  loadCover(preview);
 }
 async function openNomineeReview() {
   nomineeReview = await api('/api/nominees');
@@ -118,7 +168,7 @@ function categoryCard(category, index) {
   return `<article class="category-card ${nominated ? '' : 'voting-card'}"><div class="category-number">${String(index + 1).padStart(2, '0')}</div><div class="category-info"><h3>${escapeHtml(category.name)}</h3></div>
     <form class="pick-form ${nominated ? '' : 'vote-form'}" data-category="${category.id}">${nominated
       ? `<input name="title" maxlength="120" placeholder="Enter a game title..." value="${escapeHtml(selected)}" aria-label="Nomination for ${escapeHtml(category.name)}" required ${disabled ? 'disabled' : ''}>`
-      : `<fieldset class="nominee-grid" aria-label="Vote for ${escapeHtml(category.name)}" ${disabled ? 'disabled' : ''}>${category.candidates.length ? category.candidates.map(title => `<label class="nominee-option"><input type="radio" name="title" value="${escapeHtml(title)}" ${selected === title ? 'checked' : ''} required><span class="nominee-art" aria-hidden="true">✦</span><span>${escapeHtml(title)}</span></label>`).join('') : '<p>No nominations yet.</p>'}</fieldset>`}
+      : `<fieldset class="nominee-grid" aria-label="Vote for ${escapeHtml(category.name)}" ${disabled ? 'disabled' : ''}>${category.candidates.length ? category.candidates.map(title => `<label class="nominee-option"><input type="radio" name="title" value="${escapeHtml(title)}" ${selected === title ? 'checked' : ''} required>${coverMarkup(title)}<span>${escapeHtml(title)}</span></label>`).join('') : '<p>No nominations yet.</p>'}</fieldset>`}
     <button class="pick-button ${selected ? 'saved' : ''}" ${disabled || (!nominated && !category.candidates.length) ? 'disabled' : ''}>${selected ? '✓ Saved' : 'Save'} <span>↗</span></button></form></article>`;
 }
 function presentationCategories() {
@@ -219,6 +269,7 @@ for (const eventName of ['input', 'change']) {
   app.addEventListener(eventName, event => {
     const form = event.target.closest('.pick-form');
     if (form) updatePickButton(form);
+    if (form === null && event.target.name === 'title' && event.target.closest('.nominee-edit')) updateReviewCover(event.target);
   });
 }
 app.addEventListener('click', event => {

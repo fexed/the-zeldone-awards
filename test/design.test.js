@@ -8,6 +8,7 @@ function element() {
   return {
     innerHTML: '', className: '', attributes: {}, listeners: {},
     addEventListener(name, callback) { this.listeners[name] = callback; },
+    querySelectorAll() { return []; },
     setAttribute(name, value) { this.attributes[name] = value; },
     removeAttribute(name) { delete this.attributes[name]; }
   };
@@ -113,10 +114,15 @@ test('voting uses accessible nominee cards and organizer review hides results', 
     categories: [{ id: 'retrogame', name: 'Best Retrogame', proposal: '', vote: 'Game A', candidates: ['Game A', 'Game B'] }]
   };
   const review = { phase: 'vote', categories: [{ id: 'retrogame', name: 'Best Retrogame', candidates: ['Game A', 'Game B'] }] };
+  const requests = [];
   const context = vm.createContext({
     document: { querySelector: selector => elements[selector], addEventListener() {} },
     location: { search: '' }, history: { replaceState() {} }, URLSearchParams,
-    fetch: async url => ({ ok: true, json: async () => url === '/api/nominees' ? review : state }),
+    fetch: async url => {
+      requests.push(url);
+      return { ok: true, json: async () => url === '/api/nominees' ? review : url.startsWith('/api/cover')
+        ? { url: 'https://covers.example/game.jpg' } : state };
+    },
     setTimeout: () => 1, clearTimeout() {}, console
   });
   vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8'), context);
@@ -125,13 +131,27 @@ test('voting uses accessible nominee cards and organizer review hides results', 
   assert.doesNotMatch(html, /<select/);
   assert.match(html, /type="radio" name="title" value="Game A" checked required/);
   assert.match(html, /type="radio" name="title" value="Game B"/);
-  assert.match(html, /class="nominee-art"/);
+  assert.match(html, /class="nominee-art /);
   await vm.runInContext('openNomineeReview()', context);
   const reviewHtml = elements['#app'].innerHTML;
   assert.match(reviewHtml, /Review nominees/);
   assert.match(reviewHtml, /value="Game A"/);
   assert.match(reviewHtml, /class="outline remove-nominee"/);
+  assert.match(reviewHtml, /class="nominee-art review-cover" data-cover-title="Game A"/);
+  assert.match(reviewHtml, /class="cover-placeholder"/);
   assert.doesNotMatch(reviewHtml, /percentage|winner|votes cast/i);
+
+  const preview = {
+    dataset: { coverTitle: 'Game A' }, isConnected: true, innerHTML: '',
+    classList: { add(name) { this[name] = true; }, remove(name) { this[name] = false; } }
+  };
+  const form = { querySelector: () => preview };
+  context.testInput = { value: 'Game B', closest: () => form };
+  await vm.runInContext('updateReviewCover(testInput)', context);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(preview.dataset.coverTitle, 'Game B');
+  assert.match(preview.innerHTML, /https:\/\/covers\.example\/game\.jpg/);
+  assert.ok(requests.includes('/api/cover?title=Game%20B'));
 });
 
 test('presentation reveals Game of the Year last, including when navigating back', async () => {

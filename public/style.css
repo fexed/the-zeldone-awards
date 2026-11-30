@@ -71,14 +71,17 @@ h1, h2, h3, p { margin: 0; }
 .nominee-option { display: flex; flex-direction: column; gap: 8px; position: relative; border: 1px solid #bfdad4; border-radius: 3px; padding: 10px; background: white; font-size: 13px; font-weight: 700; cursor: pointer; }
 .nominee-option:has(input:checked) { border-color: var(--green); box-shadow: 0 0 0 2px var(--green); background: #ecfff3; }
 .nominee-option input { position: absolute; width: auto; margin: 5px; }
-.nominee-art { display: grid; place-items: center; min-height: 95px; background: #d9f7e5; color: var(--green); font-size: 28px; }
+.nominee-art { position: relative; display: grid; place-items: center; min-height: 95px; overflow: hidden; background: #d9f7e5; color: var(--green); font-size: 28px; }
+.nominee-art img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.nominee-art.has-cover .cover-placeholder { display: none; }
 .vote-form .pick-button { padding: 12px; }
 .host-actions { flex-wrap: wrap; }
 .review-category { border-top: 1px solid var(--line); padding: 22px 0; }
 .review-category:first-of-type { margin-top: 35px; }
 .review-category h3 { font-family: Georgia, serif; margin-bottom: 12px; }
-.nominee-edit { display: flex; gap: 8px; margin: 8px 0; }
+.nominee-edit { display: grid; grid-template-columns: 76px minmax(0, 1fr) auto auto; align-items: center; gap: 8px; margin: 8px 0; }
 .nominee-edit input { flex: 1; min-width: 0; border: 1px solid #bfdad4; background: white; color: var(--ink); padding: 12px; border-radius: 3px; }
+.review-cover { width: 76px; height: 110px; min-height: 110px; }
 .host-bar { margin: 0 7% 65px; padding: 23px; background: #e1f4fa; border: 1px solid #c3e3ed; display: flex; align-items: center; justify-content: space-between; gap: 20px; }
 .host-bar > div { display: flex; align-items: center; gap: 15px; }
 .host-icon { font-size: 30px; color: var(--blue-dark); }
@@ -145,6 +148,9 @@ footer { border-top: 1px solid var(--line); padding: 25px 7%; color: #7b9d92; fo
   .list-heading span:last-child { display: none; }
   .category-card { grid-template-columns: 30px 1fr; gap: 8px; min-height: 0; padding: 20px 0; }
   .pick-form { grid-column: 2; }
+  .nominee-edit { grid-template-columns: 58px minmax(0, 1fr); }
+  .review-cover { width: 58px; height: 84px; min-height: 84px; }
+  .nominee-edit button { grid-row: 2; }
   .host-bar { margin: 0 5% 50px; align-items: flex-start; flex-direction: column; }
   .show-ready { margin: 45px 5%; padding: 30px; }
   .show-icon { display: none; }

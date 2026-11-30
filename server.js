@@ -121,12 +121,47 @@ function requestBody(req) {
 }
 function createServer(options = {}) {
 const auth = createAuth(options.auth);
+const coverFetch = options.coverFetch || fetch;
+const coverCache = new Map();
+async function coverFor(title) {
+  const cacheKey = key(title);
+  const cached = coverCache.get(cacheKey);
+  if (cached && cached.expires > Date.now()) return cached.promise;
+  const entry = { expires: 0, promise: null };
+  entry.promise = (async () => {
+    try {
+      const url = new URL('https://store.steampowered.com/api/storesearch/');
+      url.searchParams.set('term', title);
+      url.searchParams.set('l', 'english');
+      url.searchParams.set('cc', 'US');
+      const response = await coverFetch(url, { signal: AbortSignal.timeout(5000) });
+      if (!response.ok) return null;
+      const result = await response.json();
+      const match = result.items?.find(item => typeof item.name === 'string' && key(item.name) === cacheKey);
+      const appId = Number(match?.id);
+      if (!Number.isSafeInteger(appId) || appId <= 0) return null;
+      return `https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/${appId}/library_600x900.jpg`;
+    } catch {
+      return null;
+    }
+  })().then(result => {
+    entry.expires = Date.now() + (result ? 24 * 60 * 60 * 1000 : 10 * 60 * 1000);
+    return result;
+  });
+  if (coverCache.size >= 500) coverCache.delete(coverCache.keys().next().value);
+  coverCache.set(cacheKey, entry);
+  return entry.promise;
+}
 async function handle(req, res) {
   const url = new URL(req.url, 'http://localhost');
   if (req.method === 'GET' && url.pathname === '/auth/telegram') return auth.start(res);
   if (req.method === 'GET' && url.pathname === '/auth/telegram/callback') return auth.callback(req, res, url);
   if (url.pathname.startsWith('/api/')) {
     try {
+      if (req.method === 'GET' && url.pathname === '/api/cover') {
+        const title = clean(url.searchParams.get('title'), 120);
+        return send(res, 200, { url: await coverFor(title) });
+      }
       if (req.method === 'GET' && url.pathname === '/api/state') {
         const data = load();
         const user = auth.user(req);

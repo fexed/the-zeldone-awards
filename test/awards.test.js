@@ -7,7 +7,7 @@ const crypto = require('node:crypto');
 const { SignJWT } = require('jose');
 const defaultNominees = require('../nominees-2026');
 
-async function setup(t) {
+async function setup(t, options = {}) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'zeldone-test-'));
   process.env.AWARDS_DATA_FILE = path.join(directory, 'awards.json');
   delete require.cache[require.resolve('../server')];
@@ -34,7 +34,10 @@ async function setup(t) {
       .setExpirationTime(entry.expired ? now - 60 : now + 600).sign(entry.badSignature ? otherKey : privateKey);
     return { ok: true, json: async () => ({ id_token: jwt }) };
   };
-  const server = createServer({ auth: { origin, clientId: '12345', clientSecret: 'test-secret', organizerIds: '1', fetch: providerFetch } });
+  const server = createServer({
+    auth: { origin, clientId: '12345', clientSecret: 'test-secret', organizerIds: '1', fetch: providerFetch },
+    coverFetch: options.coverFetch
+  });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(async () => { await new Promise(resolve => server.close(resolve)); fs.rmSync(directory, { recursive: true, force: true }); });
   const base = `http://127.0.0.1:${server.address().port}`;
@@ -314,6 +317,37 @@ test('organizer review and edits preserve records, protect votes, and hide resul
   assert.equal((await post('/api/nominee', { category: 'retrogame', title: 'Final game', action: 'rename', newTitle: 'Other' }, organizer)).status, 400);
   assert.deepEqual((await post('/api/reveal', { category: 'retrogame', stage: 'winner' }, organizer)).body.winners,
     [{ title: 'Final game', votes: 2, percentage: 100, rank: 1 }]);
+});
+
+test('cover lookup returns only exact Steam matches and caches results', async t => {
+  let lookups = 0;
+  const { base } = await setup(t, {
+    coverFetch: async url => {
+      lookups++;
+      const title = new URL(url).searchParams.get('term');
+      return {
+        ok: true,
+        json: async () => ({ items: title === 'Cairn'
+          ? [{ id: 123, name: 'Cairn' }]
+          : [{ id: 456, name: 'Grand Theft Auto: Vice City – The Definitive Edition' }] })
+      };
+    }
+  });
+  const getCover = async title => {
+    const response = await fetch(`${base}/api/cover?title=${encodeURIComponent(title)}`);
+    return { status: response.status, body: await response.json() };
+  };
+  assert.deepEqual(await getCover('Cairn'), {
+    status: 200,
+    body: { url: 'https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/123/library_600x900.jpg' }
+  });
+  assert.deepEqual(await getCover('Cairn'), {
+    status: 200,
+    body: { url: 'https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/123/library_600x900.jpg' }
+  });
+  assert.deepEqual(await getCover('Grand Theft Auto VI'), { status: 200, body: { url: null } });
+  assert.equal(lookups, 2);
+  assert.equal((await getCover(' ')).status, 400);
 });
 
 test('callback failures log useful reasons without logging callback values', async t => {
