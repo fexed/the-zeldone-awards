@@ -30,6 +30,7 @@ const categories = [
   ['vr-ar', 'Best VR / AR Game', 'A different kind of immersion.'],
   ['roguelike', 'Best Roguelike', 'One more run.'],
   ['speedrun', 'Best Speedrun', 'Every second counts.'],
+  ['streamer', 'Best Streamer', 'The streams worth watching.'],
   ['retrogame', 'Best Retrogame', 'A classic worth revisiting.']
 ].map(([id, name, description]) => ({ id, name, description }));
 const phases = ['proposal', 'vote', 'presentation'];

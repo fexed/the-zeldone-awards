@@ -232,6 +232,7 @@ test('presentation reveals Game of the Year last, including when navigating back
       { id: 'narrative', name: 'Best Narrative' },
       { id: 'roguelike', name: 'Best Roguelike' },
       { id: 'speedrun', name: 'Best Speedrun' },
+      { id: 'streamer', name: 'Best Streamer' },
       { id: 'retrogame', name: 'Best Retrogame' }
     ]
   };
@@ -250,9 +251,9 @@ test('presentation reveals Game of the Year last, including when navigating back
   vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8'), context);
   await new Promise(resolve => setImmediate(resolve));
   await vm.runInContext('showStage(0, 0)', context);
-  for (let i = 0; i < 14; i++) await vm.runInContext('advance()', context);
+  for (let i = 0; i < 17; i++) await vm.runInContext('advance()', context);
   assert.deepEqual(calls.filter(call => call.stage === 'candidates').map(call => call.category),
-    ['narrative', 'roguelike', 'speedrun', 'retrogame', 'game-of-the-year']);
+    ['narrative', 'roguelike', 'speedrun', 'streamer', 'retrogame', 'game-of-the-year']);
   assert.equal(calls.at(-1).category, 'game-of-the-year');
   assert.equal(calls.at(-1).stage, 'winner');
   await vm.runInContext('previous()', context);

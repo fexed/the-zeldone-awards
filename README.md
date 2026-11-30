@@ -35,7 +35,7 @@ Data is saved to `data/awards.json` on the host, or the file specified by `AWARD
 
 ## How it works
 
-- The current edition includes the [2026 Game Awards nominees](https://gameinformer.com/2026/11/17/here-are-the-nominees-for-the-game-awards-2026) in matching categories; Best Roguelike, Best Speedrun and Best Retrogame start empty. Defaults are combined with group nominations without adding proposals or votes to the data file.
+- The current edition includes the [2026 Game Awards nominees](https://gameinformer.com/2026/11/17/here-are-the-nominees-for-the-game-awards-2026) in matching categories; Best Roguelike, Best Speedrun, Best Streamer and Best Retrogame start empty. Defaults are combined with group nominations without adding proposals or votes to the data file.
 - Anyone with a Telegram account can sign in and nominate one game per category. Picks can be changed until voting opens. Matching ignores case, accents and punctuation, recognizes final Roman numerals I–X as numbers, and recognizes numbered GTA, RDR and FF titles as Grand Theft Auto, Red Dead Redemption and Final Fantasy. Other abbreviations and spelling differences are not guessed.
 - Only a configured organizer can advance the shared phase using the host control. The change is irreversible in the app: opening voting closes nominations, and starting the show closes voting. Other browsers can use Refresh to see the new phase.
 - Vote for one nominated game per category using the nominee cards; votes can be changed until voting closes. Self-votes are allowed. Categories without nominations cannot be voted on. Cards show Steam cover art only when Steam's store search returns an exact title match; a placeholder is shown when no reliable match or image is available.
