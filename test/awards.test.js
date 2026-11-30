@@ -169,7 +169,7 @@ test('category changes retain old records and allow nominations for Best Retroga
     'game-of-the-year', 'ongoing', 'mobile', 'score-music', 'art-direction', 'narrative',
     'audio-design', 'independent', 'community', 'multiplayer', 'debut-indie', 'rpg',
     'action-adventure', 'action', 'fighting', 'family', 'sim-strategy', 'sports-racing',
-    'game-direction', 'performance', 'vr-ar', 'retrogame'
+    'game-direction', 'performance', 'vr-ar', 'roguelike', 'speedrun', 'retrogame'
   ]);
   assert.ok(!ids.includes('accessibility'));
   assert.ok(!ids.includes('games-for-impact'));
@@ -238,7 +238,7 @@ test('default nominees merge with existing data without creating proposals or vo
   assert.deepEqual(JSON.parse(fs.readFileSync(dataPath, 'utf8')), stored);
 });
 
-test('2026 defaults cover matching categories only and leave Retrogame for the group', async t => {
+test('2026 defaults cover matching categories only and leave group categories empty', async t => {
   const { get, login, post } = await setup(t);
   const organizer = (await login(1)).cookie;
   await post('/api/phase', { phase: 'vote' }, organizer);
@@ -248,11 +248,46 @@ test('2026 defaults cover matching categories only and leave Retrogame for the g
     narrative: 5, 'audio-design': 5, independent: 5, community: 5, multiplayer: 6,
     'debut-indie': 5, rpg: 5, 'action-adventure': 6, action: 5, fighting: 5,
     family: 5, 'sim-strategy': 5, 'sports-racing': 5, 'game-direction': 5,
-    performance: 5, 'vr-ar': 5, retrogame: 0
+    performance: 5, 'vr-ar': 5, roguelike: 0, speedrun: 0, retrogame: 0
   };
   assert.deepEqual(Object.fromEntries(state.categories.map(item => [item.id, item.candidates.length])), counts);
   assert.ok(state.categories.find(item => item.id === 'performance').candidates.includes('Patrick Gibson as James Bond (007 First Light)'));
   assert.ok(state.categories.find(item => item.id === 'mobile').candidates.includes('Pokémon Champions'));
+});
+
+test('new categories accept nominations and votes without altering existing data', async t => {
+  const { directory, login, post, get } = await setup(t);
+  const dataPath = path.join(directory, 'awards.json');
+  const original = {
+    phase: 'proposal',
+    proposals: { narrative: { 'telegram:account-2': 'Existing story' } },
+    votes: { narrative: { 'telegram:account-2': 'Existing story' } }
+  };
+  fs.writeFileSync(dataPath, JSON.stringify(original));
+  const organizer = (await login(1)).cookie;
+  const member = (await login(2)).cookie;
+  const initial = (await get('/api/state', member)).body;
+  for (const [id, name, title] of [
+    ['roguelike', 'Best Roguelike', 'A roguelike'],
+    ['speedrun', 'Best Speedrun', 'A speedrun']
+  ]) {
+    assert.equal(initial.categories.find(category => category.id === id).name, name);
+    assert.equal((await post('/api/proposal', { category: id, title }, member)).status, 200);
+  }
+  await post('/api/phase', { phase: 'vote' }, organizer);
+  const voting = (await get('/api/state', member)).body;
+  for (const [id, title] of [['roguelike', 'A roguelike'], ['speedrun', 'A speedrun']]) {
+    assert.deepEqual(voting.categories.find(category => category.id === id).candidates, [title]);
+    assert.equal((await post('/api/vote', { category: id, title }, member)).status, 200);
+  }
+  await post('/api/phase', { phase: 'presentation' }, organizer);
+  for (const [id, title] of [['roguelike', 'A roguelike'], ['speedrun', 'A speedrun']]) {
+    assert.deepEqual((await post('/api/reveal', { category: id, stage: 'winner' }, organizer)).body.winners,
+      [{ title, votes: 1, percentage: 100, rank: 1 }]);
+  }
+  const stored = JSON.parse(fs.readFileSync(dataPath, 'utf8'));
+  assert.deepEqual(stored.proposals.narrative, original.proposals.narrative);
+  assert.deepEqual(stored.votes.narrative, original.votes.narrative);
 });
 
 test('title variants merge conservatively and resolve votes against nominees', async t => {
