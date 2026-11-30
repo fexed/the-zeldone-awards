@@ -291,6 +291,48 @@ test('new categories accept nominations and votes without altering existing data
   assert.deepEqual(stored.votes.narrative, original.votes.narrative);
 });
 
+test('organizers can add nominees without changing proposals or votes', async t => {
+  const { directory, login, post, get } = await setup(t);
+  const organizer = (await login(1)).cookie;
+  const member = (await login(2)).cookie;
+  const add = (title, cookie = organizer, category = 'retrogame') =>
+    post('/api/nominee', { category, action: 'add', title }, cookie);
+  assert.equal((await add('Game A')).status, 200);
+  assert.equal((await post('/api/nominee', { category: 'retrogame', action: 'add', title: 'No session' })).status, 401);
+  assert.equal((await add('Unauthorized', member)).status, 403);
+  assert.equal((await post('/api/nominee', { category: 'retrogame', action: 'add', title: 'Bad origin' }, organizer, 'https://attacker.example')).status, 403);
+  for (const invalid of ['', '  ', '!!!', 'x'.repeat(121)]) assert.equal((await add(invalid)).status, 400);
+  assert.equal((await add(' game a ')).status, 400);
+  assert.equal((await add('gta 6', organizer, 'game-of-the-year')).status, 400);
+  await post('/api/proposal', { category: 'retrogame', title: 'Member game' }, member);
+  assert.equal((await add('member game')).status, 400);
+  assert.equal((await post('/api/nominee', { category: 'retrogame', title: 'Game A', action: 'rename', newTitle: 'Game B' }, organizer)).status, 200);
+  assert.equal((await add('Game A')).status, 400);
+  assert.deepEqual((await get('/api/nominees', organizer)).body.categories.find(item => item.id === 'retrogame').candidates,
+    ['Game B', 'Member game']);
+  const dataPath = path.join(directory, 'awards.json');
+  let stored = JSON.parse(fs.readFileSync(dataPath, 'utf8'));
+  assert.deepEqual(stored.manualNominees.retrogame, ['Game A']);
+  assert.deepEqual(stored.proposals.retrogame, { 'telegram:account-2': 'Member game' });
+  assert.deepEqual(stored.votes, {});
+  assert.equal((await post('/api/nominee', { category: 'retrogame', title: 'Game B', action: 'remove' }, organizer)).status, 200);
+  assert.equal((await add('Game A')).status, 400);
+  assert.equal((await add('Game B')).status, 400);
+  await post('/api/phase', { phase: 'vote' }, organizer);
+  assert.equal((await add('New nominee')).status, 200);
+  assert.deepEqual((await get('/api/state', member)).body.categories.find(item => item.id === 'retrogame').candidates,
+    ['Member game', 'New nominee']);
+  assert.equal((await post('/api/vote', { category: 'retrogame', title: 'New nominee' }, member)).status, 200);
+  assert.equal((await post('/api/nominee', { category: 'retrogame', title: 'New nominee', action: 'rename', newTitle: 'New name' }, organizer)).status, 200);
+  stored = JSON.parse(fs.readFileSync(dataPath, 'utf8'));
+  assert.deepEqual(stored.proposals.retrogame, { 'telegram:account-2': 'Member game' });
+  assert.deepEqual(stored.votes.retrogame, { 'telegram:account-2': 'New name' });
+  await post('/api/phase', { phase: 'presentation' }, organizer);
+  assert.equal((await add('Too late')).status, 400);
+  assert.deepEqual((await post('/api/reveal', { category: 'retrogame', stage: 'winner' }, organizer)).body.winners,
+    [{ title: 'New name', votes: 1, percentage: 100, rank: 1 }]);
+});
+
 test('title variants merge conservatively and resolve votes against nominees', async t => {
   const { directory, login, post, get } = await setup(t);
   const organizer = (await login(1)).cookie;

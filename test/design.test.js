@@ -144,6 +144,8 @@ test('voting uses accessible nominee cards and organizer review hides results', 
   await vm.runInContext('openNomineeReview()', context);
   const reviewHtml = elements['#app'].innerHTML;
   assert.match(reviewHtml, /Review nominees/);
+  assert.match(reviewHtml, /class="nominee-add" data-category="retrogame"/);
+  assert.match(reviewHtml, /aria-label="Add nominee in Best Retrogame" required/);
   assert.match(reviewHtml, /value="Game A"/);
   assert.match(reviewHtml, /class="outline remove-nominee"/);
   assert.match(reviewHtml, /class="nominee-art review-cover" data-cover-title="Game A" data-cover-id="456"/);
@@ -174,6 +176,46 @@ test('voting uses accessible nominee cards and organizer review hides results', 
   await new Promise(resolve => setImmediate(resolve));
   assert.match(context.directPreview.innerHTML, /src="https:\/\/images\.example\.com\/game\.webp\?size=large"/);
   assert.match(context.directPreview.innerHTML, /onerror=/);
+});
+
+test('nominee review adds a candidate and locks additions during presentation', async () => {
+  const app = element();
+  const elements = {
+    '#app': app, '#toast': element(), '#current-edition': element(), '#archive-edition': element()
+  };
+  const state = {
+    phase: 'vote', auth: { configured: true, user: { id: '1', name: 'Organizer', organizer: true } },
+    categories: [{ id: 'retrogame', name: 'Best Retrogame', proposal: '', vote: '', candidates: [] }]
+  };
+  const review = { phase: 'vote', categories: [{ id: 'retrogame', name: 'Best Retrogame', candidates: [] }] };
+  const writes = [];
+  const context = vm.createContext({
+    document: { querySelector: selector => elements[selector], addEventListener() {} },
+    location: { search: '' }, history: { replaceState() {} }, URLSearchParams,
+    FormData: class { constructor(form) { this.form = form; } get(name) { return this.form.values[name]; } },
+    fetch: async (url, options) => {
+      if (options?.method === 'POST') writes.push({ url, body: JSON.parse(options.body) });
+      return { ok: true, json: async () => url === '/api/nominees' ? review : state };
+    },
+    setTimeout: () => 1, clearTimeout() {}, console
+  });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8'), context);
+  await new Promise(resolve => setImmediate(resolve));
+  await vm.runInContext('openNomineeReview()', context);
+  assert.match(app.innerHTML, /No nominees yet/);
+  const form = {
+    classList: { contains: name => name === 'nominee-add' },
+    dataset: { category: 'retrogame' }, values: { title: 'New nominee' }
+  };
+  app.listeners.submit({ target: form, preventDefault() {} });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(writes, [{
+    url: '/api/nominee', body: { category: 'retrogame', title: 'New nominee', action: 'add' }
+  }]);
+  review.phase = 'presentation';
+  await vm.runInContext('openNomineeReview()', context);
+  assert.match(app.innerHTML, /aria-label="Add nominee in Best Retrogame" required disabled/);
+  assert.match(app.innerHTML, /<button class="outline" disabled>Add nominee<\/button>/);
 });
 
 test('nominee cover controls save a Steam ID or reset to automatic lookup', async () => {

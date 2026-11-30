@@ -108,7 +108,7 @@ function save(data) {
 }
 function rawCandidates(data, category) {
   return Object.entries(data.proposals[category] || {}).filter(([member]) => member.startsWith('telegram:'))
-    .map(([, title]) => title).concat(defaultNominees[category] || []);
+    .map(([, title]) => title).concat(defaultNominees[category] || [], data.manualNominees?.[category] || []);
 }
 function displayTitle(data, category, title) {
   const overrides = data.nomineeOverrides?.[category] || {};
@@ -320,7 +320,20 @@ async function handle(req, res) {
       }
       if (url.pathname === '/api/nominee') {
         if (data.phase === 'presentation') throw new Error('Nominees cannot be changed after the presentation starts.');
-        if (!['rename', 'remove'].includes(body.action)) throw new Error('Unknown nominee action.');
+        if (!['add', 'rename', 'remove'].includes(body.action)) throw new Error('Unknown nominee action.');
+        if (body.action === 'add') {
+          const title = clean(body.title, 120);
+          if (!key(title)) throw new Error('Enter a nominee containing a letter or number.');
+          const display = displayTitle(data, body.category, title);
+          if (!display) throw new Error('That title was removed from this category.');
+          if (findCandidate(data, body.category, title)) throw new Error('A nominee already matches that title.');
+          if (key(display) !== key(title)) throw new Error('That title is already reserved by another nominee.');
+          data.manualNominees ||= {};
+          data.manualNominees[body.category] ||= [];
+          data.manualNominees[body.category].push(title);
+          save(data);
+          return send(res, 200, { candidates: candidates(data, body.category) });
+        }
         const old = findCandidate(data, body.category, clean(body.title, 120));
         if (!old) throw new Error('That nominee is no longer available. Refresh and try again.');
         const votes = data.votes[body.category] || {};
