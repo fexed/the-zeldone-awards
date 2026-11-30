@@ -79,9 +79,13 @@ h1, h2, h3, p { margin: 0; }
 .review-category { border-top: 1px solid var(--line); padding: 22px 0; }
 .review-category:first-of-type { margin-top: 35px; }
 .review-category h3 { font-family: Georgia, serif; margin-bottom: 12px; }
-.nominee-edit { display: grid; grid-template-columns: 76px minmax(0, 1fr) auto auto; align-items: center; gap: 8px; margin: 8px 0; }
+.nominee-entry { padding: 12px 0; border-top: 1px solid #e3f0ed; }
+.nominee-edit { display: grid; grid-template-columns: 76px minmax(0, 1fr) auto auto; align-items: center; gap: 8px; }
 .nominee-edit input { flex: 1; min-width: 0; border: 1px solid #bfdad4; background: white; color: var(--ink); padding: 12px; border-radius: 3px; }
 .review-cover { width: 76px; height: 110px; min-height: 110px; }
+.nominee-cover-form { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 8px 0 0 84px; }
+.nominee-cover-form label { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 220px; color: #638e83; font-size: 11px; font-weight: 700; }
+.nominee-cover-form input { width: 100%; min-width: 0; border: 1px solid #bfdad4; background: white; color: var(--ink); padding: 10px 12px; border-radius: 3px; }
 .host-bar { margin: 0 7% 65px; padding: 23px; background: #e1f4fa; border: 1px solid #c3e3ed; display: flex; align-items: center; justify-content: space-between; gap: 20px; }
 .host-bar > div { display: flex; align-items: center; gap: 15px; }
 .host-icon { font-size: 30px; color: var(--blue-dark); }
@@ -151,6 +155,7 @@ footer { border-top: 1px solid var(--line); padding: 25px 7%; color: #7b9d92; fo
   .nominee-edit { grid-template-columns: 58px minmax(0, 1fr); }
   .review-cover { width: 58px; height: 84px; min-height: 84px; }
   .nominee-edit button { grid-row: 2; }
+  .nominee-cover-form { margin-left: 66px; }
   .host-bar { margin: 0 5% 50px; align-items: flex-start; flex-direction: column; }
   .show-ready { margin: 45px 5%; padding: 30px; }
   .show-icon { display: none; }

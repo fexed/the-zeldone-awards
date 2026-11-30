@@ -50,6 +50,31 @@ function key(value) {
   return words.join(' ');
 }
 function memberKey(user) { return `telegram:${user.subject}`; }
+function coverId(value) {
+  let raw = value;
+  if (typeof value !== 'string') throw new Error('Enter a Steam app ID or Steam store URL.');
+  const input = value.trim();
+  if (/^\d{1,10}$/.test(input)) raw = input;
+  else {
+    let url;
+    try { url = new URL(input); } catch { throw new Error('Enter a Steam app ID or Steam store URL.'); }
+    if (url.protocol !== 'https:' || url.hostname !== 'store.steampowered.com' || url.port ||
+      url.username || url.password) {
+      throw new Error('Only HTTPS Steam store app links are accepted.');
+    }
+    const match = url.pathname.match(/^\/app\/(\d{1,10})(?:\/.*)?$/);
+    if (!match) throw new Error('Enter a valid Steam store app link.');
+    raw = match[1];
+  }
+  const id = Number(raw);
+  if (!Number.isSafeInteger(id) || id < 1) throw new Error('Enter a valid Steam app ID.');
+  return id;
+}
+function steamCoverUrl(id) {
+  return Number.isSafeInteger(id) && id > 0
+    ? `https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/${id}/library_600x900.jpg`
+    : null;
+}
 function load() {
   if (!fs.existsSync(dataFile)) return { phase: 'proposal', proposals: {}, votes: {} };
   return JSON.parse(fs.readFileSync(dataFile, 'utf8'));
@@ -80,6 +105,24 @@ function candidates(data, category) {
 function findCandidate(data, category, title) {
   const display = displayTitle(data, category, title);
   return display && candidates(data, category).find(candidate => key(candidate) === key(display));
+}
+function nomineeCoverId(data, category, title) {
+  const covers = data.nomineeCovers?.[category] || {};
+  const normalizedTitle = key(title);
+  const aliases = rawCandidates(data, category).filter(raw => {
+    const display = displayTitle(data, category, raw);
+    return display && key(display) === normalizedTitle;
+  });
+  for (const alias of [...aliases.map(key), normalizedTitle]) {
+    const id = Number(covers[alias]);
+    if (Number.isSafeInteger(id) && id > 0) return id;
+  }
+  return null;
+}
+function nomineeCoverMap(data, category) {
+  return Object.fromEntries(candidates(data, category)
+    .map(title => [title, nomineeCoverId(data, category, title)])
+    .filter(([, id]) => id !== null));
 }
 function categoryExists(id) { return categories.some(category => category.id === id); }
 function results(data, category) {
@@ -123,6 +166,21 @@ function createServer(options = {}) {
 const auth = createAuth(options.auth);
 const coverFetch = options.coverFetch || fetch;
 const coverCache = new Map();
+async function validateSteamCover(id) {
+  try {
+    const url = new URL('https://store.steampowered.com/api/appdetails');
+    url.searchParams.set('appids', String(id));
+    url.searchParams.set('l', 'english');
+    url.searchParams.set('cc', 'US');
+    const response = await coverFetch(url, { signal: AbortSignal.timeout(5000) });
+    if (!response.ok) throw new Error();
+    const result = await response.json();
+    if (!result[String(id)]?.success || !result[String(id)]?.data?.name) throw new Error();
+    return steamCoverUrl(id);
+  } catch {
+    throw new Error('Steam could not verify that app. Check the ID or store link and try again.');
+  }
+}
 async function coverFor(title) {
   const cacheKey = key(title);
   const cached = coverCache.get(cacheKey);
@@ -140,7 +198,7 @@ async function coverFor(title) {
       const match = result.items?.find(item => typeof item.name === 'string' && key(item.name) === cacheKey);
       const appId = Number(match?.id);
       if (!Number.isSafeInteger(appId) || appId <= 0) return null;
-      return `https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/${appId}/library_600x900.jpg`;
+      return steamCoverUrl(appId);
     } catch {
       return null;
     }
@@ -172,6 +230,7 @@ async function handle(req, res) {
           categories: categories.map(category => ({
             ...category,
             candidates: data.phase === 'proposal' ? undefined : candidates(data, category.id),
+            coverOverrides: nomineeCoverMap(data, category.id),
             proposal: member ? (data.proposals[category.id] || {})[member] || '' : '',
             vote: member ? findCandidate(data, category.id, (data.votes[category.id] || {})[member] || '') || '' : ''
           }))
@@ -183,7 +242,8 @@ async function handle(req, res) {
         if (!user.organizer) return send(res, 403, { error: 'Only an organizer can review nominees.' });
         const data = load();
         return send(res, 200, { phase: data.phase, categories: categories.map(category => ({
-          id: category.id, name: category.name, candidates: candidates(data, category.id)
+          id: category.id, name: category.name, candidates: candidates(data, category.id),
+          coverOverrides: nomineeCoverMap(data, category.id)
         })) });
       }
       if (req.method !== 'POST') return send(res, 404, { error: 'Not found.' });
@@ -193,12 +253,13 @@ async function handle(req, res) {
         return send(res, 200, { ok: true });
       }
       const user = auth.user(req);
-      if (['/api/proposal', '/api/vote', '/api/phase', '/api/reveal', '/api/nominee'].includes(url.pathname) && !user) {
+      if (['/api/proposal', '/api/vote', '/api/phase', '/api/reveal', '/api/nominee', '/api/nominee-cover'].includes(url.pathname) && !user) {
         return send(res, 401, { error: 'Sign in with Telegram first.' });
       }
       if (url.pathname === '/api/phase' && !user.organizer) return send(res, 403, { error: 'Only an organizer can change the phase.' });
       if (url.pathname === '/api/reveal' && !user.organizer) return send(res, 403, { error: 'Only an organizer can run the presentation.' });
       if (url.pathname === '/api/nominee' && !user.organizer) return send(res, 403, { error: 'Only an organizer can manage nominees.' });
+      if (url.pathname === '/api/nominee-cover' && !user.organizer) return send(res, 403, { error: 'Only an organizer can manage nominee covers.' });
       const body = await requestBody(req);
       const data = load();
       if (url.pathname === '/api/phase') {
@@ -208,6 +269,30 @@ async function handle(req, res) {
         return send(res, 200, { phase: data.phase });
       }
       if (!categoryExists(body.category)) throw new Error('Unknown category.');
+      if (url.pathname === '/api/nominee-cover') {
+        if (data.phase === 'presentation') throw new Error('Nominee covers cannot be changed after the presentation starts.');
+        if (!['set', 'clear'].includes(body.action)) throw new Error('Unknown cover action.');
+        const title = findCandidate(data, body.category, clean(body.title, 120));
+        if (!title) throw new Error('That nominee is no longer available. Refresh and try again.');
+        const aliases = rawCandidates(data, body.category).filter(raw => {
+          const display = displayTitle(data, body.category, raw);
+          return display && key(display) === key(title);
+        });
+        data.nomineeCovers ||= {};
+        data.nomineeCovers[body.category] ||= {};
+        const overrides = data.nomineeCovers[body.category];
+        if (body.action === 'clear') {
+          for (const raw of aliases) delete overrides[key(raw)];
+          delete overrides[key(title)];
+          save(data);
+          return send(res, 200, { coverId: null, url: null });
+        }
+        const id = coverId(body.identifier);
+        const imageUrl = await validateSteamCover(id);
+        overrides[key(title)] = id;
+        save(data);
+        return send(res, 200, { coverId: id, url: imageUrl });
+      }
       if (url.pathname === '/api/nominee') {
         if (data.phase === 'presentation') throw new Error('Nominees cannot be changed after the presentation starts.');
         if (!['rename', 'remove'].includes(body.action)) throw new Error('Unknown nominee action.');
@@ -236,12 +321,23 @@ async function handle(req, res) {
           const display = displayTitle(data, body.category, title);
           return display && key(display) === key(old);
         });
+        const coverId = nomineeCoverId(data, body.category, old);
+        data.nomineeCovers ||= {};
+        data.nomineeCovers[body.category] ||= {};
+        const nomineeCovers = data.nomineeCovers[body.category];
         for (const [source, display] of Object.entries(overrides)) {
           if (display && key(display) === key(old)) overrides[source] = replacement;
         }
         for (const title of originals) overrides[key(title)] = replacement;
         overrides[key(old)] = replacement;
         for (const [member] of matchingVoters) votes[member] = replacement;
+        if (body.action === 'remove') {
+          for (const title of originals) delete nomineeCovers[key(title)];
+          delete nomineeCovers[key(old)];
+        } else if (coverId !== null) {
+          for (const title of originals) nomineeCovers[key(title)] = coverId;
+          nomineeCovers[key(replacement)] = coverId;
+        }
         save(data);
         return send(res, 200, { candidates: candidates(data, body.category) });
       }

@@ -101,11 +101,22 @@ function renderNomineeReview() {
   const locked = nomineeReview.phase === 'presentation';
   const canRemove = nomineeReview.phase === 'proposal';
   app.innerHTML = `<section class="content nominee-review"><div class="section-top"><div><div class="eyebrow">HOST CONTROLS</div><h2>Review nominees</h2><p>${locked ? 'Nominees are locked during the presentation.' : canRemove ? 'Rename or remove nominees before voting begins.' : 'Rename nominees while voting is open. Removals are locked.'}</p></div><button class="outline" id="back-from-nominees">Back</button></div>
-    ${nomineeReview.categories.map(category => `<section class="review-category"><h3>${escapeHtml(category.name)}</h3>${category.candidates.length ? category.candidates.map(title => `<form class="nominee-edit" data-category="${escapeHtml(category.id)}" data-title="${escapeHtml(title)}">${coverMarkup(title, 'review-cover')}<input name="title" value="${escapeHtml(title)}" maxlength="120" aria-label="Nominee in ${escapeHtml(category.name)}" required ${locked ? 'disabled' : ''}><button class="outline" ${locked ? 'disabled' : ''}>Rename</button><button type="button" class="outline remove-nominee" ${canRemove ? '' : 'disabled'}>Remove</button></form>`).join('') : '<p>No nominees yet.</p>'}</section>`).join('')}</section>`;
+    ${nomineeReview.categories.map(category => `<section class="review-category"><h3>${escapeHtml(category.name)}</h3>${category.candidates.length ? category.candidates.map(title => {
+      const coverId = category.coverOverrides?.[title] || '';
+      return `<div class="nominee-entry"><form class="nominee-edit" data-category="${escapeHtml(category.id)}" data-title="${escapeHtml(title)}">${coverMarkup(title, 'review-cover', coverId)}<input name="title" value="${escapeHtml(title)}" maxlength="120" aria-label="Nominee in ${escapeHtml(category.name)}" required ${locked ? 'disabled' : ''}><button class="outline" ${locked ? 'disabled' : ''}>Rename</button><button type="button" class="outline remove-nominee" ${canRemove ? '' : 'disabled'}>Remove</button></form>
+        <form class="nominee-cover-form" data-category="${escapeHtml(category.id)}" data-title="${escapeHtml(title)}"><label>Voting cover <input name="identifier" value="${coverId}" placeholder="Steam app ID or store link" aria-label="Steam app ID or store link for ${escapeHtml(title)}" required ${locked ? 'disabled' : ''}></label><button class="outline" ${locked ? 'disabled' : ''}>Set cover</button><button type="button" class="outline clear-cover" ${!coverId || locked ? 'disabled' : ''}>Use automatic</button></form></div>`;
+    }).join('') : '<p>No nominees yet.</p>'}</section>`).join('')}</section>`;
   loadCovers();
 }
-function coverMarkup(title, extraClass = '') {
-  return `<span class="nominee-art ${extraClass}" data-cover-title="${escapeHtml(title)}"><span class="cover-placeholder" aria-hidden="true">✦</span></span>`;
+function coverMarkup(title, extraClass = '', overrideId = '') {
+  const id = Number(overrideId);
+  const validId = Number.isSafeInteger(id) && id > 0 ? id : '';
+  return `<span class="nominee-art ${extraClass}" data-cover-title="${escapeHtml(title)}" ${validId ? `data-cover-id="${validId}"` : ''}><span class="cover-placeholder" aria-hidden="true">✦</span></span>`;
+}
+function steamCoverUrl(id) {
+  return Number.isSafeInteger(id) && id > 0
+    ? `https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/${id}/library_600x900.jpg`
+    : null;
 }
 async function lookupCover(title) {
   const cacheKey = title.trim().toLocaleLowerCase('en-US');
@@ -117,7 +128,9 @@ async function lookupCover(title) {
 function loadCover(preview) {
   const title = preview.dataset.coverTitle;
   if (!title) return;
-  lookupCover(title).then(url => {
+  const id = Number(preview.dataset.coverId);
+  const cover = Number.isSafeInteger(id) && id > 0 ? Promise.resolve(steamCoverUrl(id)) : lookupCover(title);
+  cover.then(url => {
     if (!url || !preview.isConnected || preview.dataset.coverTitle !== title) return;
     preview.classList.add('has-cover');
     preview.innerHTML = `<img src="${escapeHtml(url)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.parentElement.classList.remove('has-cover');this.remove()"><span class="cover-placeholder" aria-hidden="true">✦</span>`;
@@ -168,7 +181,7 @@ function categoryCard(category, index) {
   return `<article class="category-card ${nominated ? '' : 'voting-card'}"><div class="category-number">${String(index + 1).padStart(2, '0')}</div><div class="category-info"><h3>${escapeHtml(category.name)}</h3></div>
     <form class="pick-form ${nominated ? '' : 'vote-form'}" data-category="${category.id}">${nominated
       ? `<input name="title" maxlength="120" placeholder="Enter a game title..." value="${escapeHtml(selected)}" aria-label="Nomination for ${escapeHtml(category.name)}" required ${disabled ? 'disabled' : ''}>`
-      : `<fieldset class="nominee-grid" aria-label="Vote for ${escapeHtml(category.name)}" ${disabled ? 'disabled' : ''}>${category.candidates.length ? category.candidates.map(title => `<label class="nominee-option"><input type="radio" name="title" value="${escapeHtml(title)}" ${selected === title ? 'checked' : ''} required>${coverMarkup(title)}<span>${escapeHtml(title)}</span></label>`).join('') : '<p>No nominations yet.</p>'}</fieldset>`}
+      : `<fieldset class="nominee-grid" aria-label="Vote for ${escapeHtml(category.name)}" ${disabled ? 'disabled' : ''}>${category.candidates.length ? category.candidates.map(title => `<label class="nominee-option"><input type="radio" name="title" value="${escapeHtml(title)}" ${selected === title ? 'checked' : ''} required>${coverMarkup(title, '', category.coverOverrides?.[title])}<span>${escapeHtml(title)}</span></label>`).join('') : '<p>No nominations yet.</p>'}</fieldset>`}
     <button class="pick-button ${selected ? 'saved' : ''}" ${disabled || (!nominated && !category.candidates.length) ? 'disabled' : ''}>${selected ? '✓ Saved' : 'Save'} <span>↗</span></button></form></article>`;
 }
 function presentationCategories() {
@@ -238,6 +251,15 @@ app.addEventListener('submit', event => {
       notify('Nominee updated.');
       return;
     }
+    if (form.classList.contains('nominee-cover-form')) {
+      await api('/api/nominee-cover', {
+        category: form.dataset.category, title: form.dataset.title,
+        action: 'set', identifier: new FormData(form).get('identifier')
+      });
+      await openNomineeReview();
+      notify('Voting cover saved.');
+      return;
+    }
     if (form.classList.contains('pick-form')) {
       if (!state.auth.user) throw new Error('Sign in with Telegram first.');
       const phase = state.phase;
@@ -284,6 +306,12 @@ app.addEventListener('click', event => {
       await api('/api/nominee', { category: form.dataset.category, title: form.dataset.title, action: 'remove' });
       await openNomineeReview();
       notify('Nominee removed.');
+    }
+    if (button.classList.contains('clear-cover')) {
+      const form = button.closest('.nominee-cover-form');
+      await api('/api/nominee-cover', { category: form.dataset.category, title: form.dataset.title, action: 'clear' });
+      await openNomineeReview();
+      notify('Using the automatic cover again.');
     }
     if (button.id === 'refresh') { await refresh(); notify('You’re up to date.'); }
     if (button.id === 'sign-out') { await api('/api/logout', {}); await refresh(); notify('Signed out.'); }

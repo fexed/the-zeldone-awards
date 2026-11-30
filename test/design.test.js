@@ -111,9 +111,9 @@ test('voting uses accessible nominee cards and organizer review hides results', 
   };
   const state = {
     phase: 'vote', auth: { configured: true, user: { id: '1', name: 'Organizer', organizer: true } },
-    categories: [{ id: 'retrogame', name: 'Best Retrogame', proposal: '', vote: 'Game A', candidates: ['Game A', 'Game B'] }]
+    categories: [{ id: 'retrogame', name: 'Best Retrogame', proposal: '', vote: 'Game A', candidates: ['Game A', 'Game B'], coverOverrides: { 'Game A': 456 } }]
   };
-  const review = { phase: 'vote', categories: [{ id: 'retrogame', name: 'Best Retrogame', candidates: ['Game A', 'Game B'] }] };
+  const review = { phase: 'vote', categories: [{ id: 'retrogame', name: 'Best Retrogame', candidates: ['Game A', 'Game B'], coverOverrides: { 'Game A': 456 } }] };
   const requests = [];
   const context = vm.createContext({
     document: { querySelector: selector => elements[selector], addEventListener() {} },
@@ -131,13 +131,16 @@ test('voting uses accessible nominee cards and organizer review hides results', 
   assert.doesNotMatch(html, /<select/);
   assert.match(html, /type="radio" name="title" value="Game A" checked required/);
   assert.match(html, /type="radio" name="title" value="Game B"/);
-  assert.match(html, /class="nominee-art /);
+  assert.match(html, /class="nominee-art " data-cover-title="Game A" data-cover-id="456"/);
   await vm.runInContext('openNomineeReview()', context);
   const reviewHtml = elements['#app'].innerHTML;
   assert.match(reviewHtml, /Review nominees/);
   assert.match(reviewHtml, /value="Game A"/);
   assert.match(reviewHtml, /class="outline remove-nominee"/);
-  assert.match(reviewHtml, /class="nominee-art review-cover" data-cover-title="Game A"/);
+  assert.match(reviewHtml, /class="nominee-art review-cover" data-cover-title="Game A" data-cover-id="456"/);
+  assert.match(reviewHtml, /name="identifier" value="456" placeholder="Steam app ID or store link"/);
+  assert.match(reviewHtml, />Set cover<\/button>/);
+  assert.match(reviewHtml, />Use automatic<\/button>/);
   assert.match(reviewHtml, /class="cover-placeholder"/);
   assert.doesNotMatch(reviewHtml, /percentage|winner|votes cast/i);
 
@@ -152,6 +155,51 @@ test('voting uses accessible nominee cards and organizer review hides results', 
   assert.equal(preview.dataset.coverTitle, 'Game B');
   assert.match(preview.innerHTML, /https:\/\/covers\.example\/game\.jpg/);
   assert.ok(requests.includes('/api/cover?title=Game%20B'));
+});
+
+test('nominee cover controls save a Steam ID or reset to automatic lookup', async () => {
+  const app = element();
+  const elements = {
+    '#app': app, '#toast': element(), '#current-edition': element(), '#archive-edition': element()
+  };
+  const state = {
+    phase: 'vote', auth: { configured: true, user: { id: '1', name: 'Organizer', organizer: true } },
+    categories: [{ id: 'retrogame', name: 'Best Retrogame', proposal: '', vote: '', candidates: ['Game A'] }]
+  };
+  const review = { phase: 'vote', categories: [{ id: 'retrogame', name: 'Best Retrogame', candidates: ['Game A'] }] };
+  const writes = [];
+  const context = vm.createContext({
+    document: { querySelector: selector => elements[selector], addEventListener() {} },
+    location: { search: '' }, history: { replaceState() {} }, URLSearchParams,
+    FormData: class { constructor(form) { this.form = form; } get(name) { return this.form.values[name]; } },
+    fetch: async (url, options) => {
+      if (options?.method === 'POST') writes.push({ url, body: JSON.parse(options.body) });
+      return { ok: true, json: async () => url === '/api/nominees' ? review : { coverId: 321, url: 'https://covers.example/game.jpg' } };
+    },
+    setTimeout: () => 1, clearTimeout() {}, console
+  });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8'), context);
+  await new Promise(resolve => setImmediate(resolve));
+  const form = {
+    classList: { contains: name => name === 'nominee-cover-form' },
+    dataset: { category: 'retrogame', title: 'Game A' }, values: { identifier: '321' }
+  };
+  app.listeners.submit({ target: form, preventDefault() {} });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(writes[0], {
+    url: '/api/nominee-cover',
+    body: { category: 'retrogame', title: 'Game A', action: 'set', identifier: '321' }
+  });
+  const reset = {
+    id: '', classList: { contains: name => name === 'clear-cover' },
+    closest: selector => selector === '.nominee-cover-form' ? form : null
+  };
+  app.listeners.click({ target: { closest: () => reset } });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(writes[1], {
+    url: '/api/nominee-cover',
+    body: { category: 'retrogame', title: 'Game A', action: 'clear' }
+  });
 });
 
 test('presentation reveals Game of the Year last, including when navigating back', async () => {

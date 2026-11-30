@@ -350,6 +350,93 @@ test('cover lookup returns only exact Steam matches and caches results', async t
   assert.equal((await getCover(' ')).status, 400);
 });
 
+test('organizer can set, retain, and clear a validated nominee cover', async t => {
+  const { directory, login, post, get } = await setup(t, {
+    coverFetch: async url => {
+      const request = new URL(url);
+      if (request.pathname.endsWith('/api/appdetails')) {
+        const id = request.searchParams.get('appids');
+        return {
+          ok: true,
+          json: async () => ({ [id]: id === '731'
+            ? { success: true, data: { name: 'Verified Steam game' } }
+            : { success: false } })
+        };
+      }
+      if (request.pathname.endsWith('/api/storesearch/')) {
+        const title = request.searchParams.get('term');
+        return { ok: true, json: async () => ({ items: [{ id: 987, name: title }] }) };
+      }
+      assert.fail(`Unexpected Steam endpoint: ${request.pathname}`);
+    }
+  });
+  const organizer = (await login(1)).cookie;
+  const member = (await login(2)).cookie;
+  const dataPath = path.join(directory, 'awards.json');
+  await post('/api/proposal', { category: 'retrogame', title: 'Example game' }, member);
+
+  assert.equal((await post('/api/nominee-cover', {
+    category: 'retrogame', title: 'Example game', action: 'set', identifier: '731'
+  })).status, 401);
+  assert.equal((await post('/api/nominee-cover', {
+    category: 'retrogame', title: 'Example game', action: 'set', identifier: '731'
+  }, member)).status, 403);
+  assert.equal((await post('/api/nominee-cover', {
+    category: 'retrogame', title: 'Example game', action: 'set', identifier: '731'
+  }, organizer, 'https://attacker.example')).status, 403);
+  assert.equal((await post('/api/nominee-cover', {
+    category: 'retrogame', title: 'Example game', action: 'set', identifier: 'https://evil.example/app/731'
+  }, organizer)).status, 400);
+  assert.equal((await post('/api/nominee-cover', {
+    category: 'retrogame', title: 'Example game', action: 'set', identifier: '999'
+  }, organizer)).status, 400);
+
+  const set = await post('/api/nominee-cover', {
+    category: 'retrogame', title: 'Example game', action: 'set',
+    identifier: 'https://store.steampowered.com/app/731/Example_game/?snr=1'
+  }, organizer);
+  assert.equal(set.status, 200);
+  assert.deepEqual(set.body, {
+    coverId: 731,
+    url: 'https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/731/library_600x900.jpg'
+  });
+  assert.equal((await post('/api/nominee-cover', {
+    category: 'retrogame', title: 'Example game', action: 'set', identifier: '999'
+  }, organizer)).status, 400);
+  assert.deepEqual((await get('/api/nominees', organizer)).body.categories.find(item => item.id === 'retrogame').coverOverrides,
+    { 'Example game': 731 });
+  const saved = JSON.parse(fs.readFileSync(dataPath, 'utf8'));
+  assert.deepEqual(saved.proposals.retrogame, { 'telegram:account-2': 'Example game' });
+  assert.deepEqual(saved.nomineeCovers.retrogame, { 'example game': 731 });
+  assert.deepEqual((await get('/api/nominees', organizer)).body.categories.find(item => item.id === 'retrogame').coverOverrides,
+    { 'Example game': 731 });
+
+  assert.equal((await post('/api/nominee', {
+    category: 'retrogame', title: 'Example game', action: 'rename', newTitle: 'Renamed game'
+  }, organizer)).status, 200);
+  assert.deepEqual((await get('/api/nominees', organizer)).body.categories.find(item => item.id === 'retrogame').coverOverrides,
+    { 'Renamed game': 731 });
+  await post('/api/phase', { phase: 'vote' }, organizer);
+  assert.deepEqual((await get('/api/state', member)).body.categories.find(item => item.id === 'retrogame').coverOverrides,
+    { 'Renamed game': 731 });
+  assert.equal((await post('/api/vote', { category: 'retrogame', title: 'Renamed game' }, member)).status, 200);
+  assert.deepEqual((await post('/api/nominee-cover', {
+    category: 'retrogame', title: 'Renamed game', action: 'clear'
+  }, organizer)).body, { coverId: null, url: null });
+  assert.deepEqual((await get('/api/nominees', organizer)).body.categories.find(item => item.id === 'retrogame').coverOverrides, {});
+  assert.equal((await get('/api/cover?title=Renamed%20game')).body.url,
+    'https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/987/library_600x900.jpg');
+  const cleared = JSON.parse(fs.readFileSync(dataPath, 'utf8'));
+  assert.deepEqual(cleared.votes.retrogame, { 'telegram:account-2': 'Renamed game' });
+  assert.deepEqual(cleared.proposals.retrogame, { 'telegram:account-2': 'Example game' });
+  assert.deepEqual(cleared.nomineeCovers.retrogame, {});
+
+  await post('/api/phase', { phase: 'presentation' }, organizer);
+  assert.equal((await post('/api/nominee-cover', {
+    category: 'retrogame', title: 'Renamed game', action: 'set', identifier: '731'
+  }, organizer)).status, 400);
+});
+
 test('callback failures log useful reasons without logging callback values', async t => {
   const { base, login } = await setup(t);
   const warnings = [];
