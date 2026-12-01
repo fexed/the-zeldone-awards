@@ -320,7 +320,7 @@ async function handle(req, res) {
       }
       if (url.pathname === '/api/nominee') {
         if (data.phase === 'presentation') throw new Error('Nominees cannot be changed after the presentation starts.');
-        if (!['add', 'rename', 'remove'].includes(body.action)) throw new Error('Unknown nominee action.');
+        if (!['add', 'rename', 'remove', 'merge'].includes(body.action)) throw new Error('Unknown nominee action.');
         if (body.action === 'add') {
           const title = clean(body.title, 120);
           if (!key(title)) throw new Error('Enter a nominee containing a letter or number.');
@@ -331,6 +331,39 @@ async function handle(req, res) {
           data.manualNominees ||= {};
           data.manualNominees[body.category] ||= [];
           data.manualNominees[body.category].push(title);
+          save(data);
+          return send(res, 200, { candidates: candidates(data, body.category) });
+        }
+        if (body.action === 'merge') {
+          if (data.phase !== 'vote') throw new Error('Nominees can only be merged during voting.');
+          const title = clean(body.title, 120);
+          const destination = clean(body.destination, 120);
+          const current = candidates(data, body.category);
+          if (!current.includes(title) || !current.includes(destination)) {
+            throw new Error('A nominee is no longer available. Refresh and try again.');
+          }
+          if (title === destination) throw new Error('Choose a different destination nominee.');
+          const votes = data.votes[body.category] || {};
+          const matchingVoters = Object.entries(votes).filter(([member, vote]) =>
+            member.startsWith('telegram:') && findCandidate(data, body.category, vote) === title);
+          const originals = rawCandidates(data, body.category).filter(raw => {
+            const display = displayTitle(data, body.category, raw);
+            return display && key(display) === key(title);
+          });
+          data.nomineeOverrides ||= {};
+          data.nomineeOverrides[body.category] ||= {};
+          const overrides = data.nomineeOverrides[body.category];
+          for (const [source, display] of Object.entries(overrides)) {
+            if (display && key(display) === key(title)) overrides[source] = destination;
+          }
+          for (const original of originals) overrides[key(original)] = destination;
+          overrides[key(title)] = destination;
+          for (const [member] of matchingVoters) votes[member] = destination;
+          const covers = data.nomineeCovers?.[body.category];
+          if (covers) {
+            for (const original of originals) delete covers[key(original)];
+            delete covers[key(title)];
+          }
           save(data);
           return send(res, 200, { candidates: candidates(data, body.category) });
         }

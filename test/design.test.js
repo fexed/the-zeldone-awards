@@ -218,6 +218,51 @@ test('nominee review adds a candidate and locks additions during presentation', 
   assert.match(app.innerHTML, /<button class="outline" disabled>Add nominee<\/button>/);
 });
 
+test('nominee review confirms and submits a merge only during voting', async () => {
+  const app = element();
+  const elements = {
+    '#app': app, '#toast': element(), '#current-edition': element(), '#archive-edition': element()
+  };
+  const state = {
+    phase: 'vote', auth: { configured: true, user: { id: '1', name: 'Organizer', organizer: true } },
+    categories: [{ id: 'retrogame', name: 'Best Retrogame', proposal: '', vote: '', candidates: ['A', 'B'] }]
+  };
+  const review = { phase: 'vote', categories: [{ id: 'retrogame', name: 'Best Retrogame', candidates: ['A', 'B'] }] };
+  const writes = [];
+  let confirmed = false;
+  const context = vm.createContext({
+    document: { querySelector: selector => elements[selector], addEventListener() {} },
+    location: { search: '' }, history: { replaceState() {} }, URLSearchParams,
+    confirm: () => confirmed,
+    FormData: class { constructor(form) { this.form = form; } get(name) { return this.form.values[name]; } },
+    fetch: async (url, options) => {
+      if (options?.method === 'POST') writes.push({ url, body: JSON.parse(options.body) });
+      return { ok: true, json: async () => url === '/api/nominees' ? review : state };
+    },
+    setTimeout: () => 1, clearTimeout() {}, console
+  });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8'), context);
+  await new Promise(resolve => setImmediate(resolve));
+  await vm.runInContext('openNomineeReview()', context);
+  assert.match(app.innerHTML, /aria-label="Merge A into" required><option value="">Choose nominee<\/option><option value="B">B<\/option>/);
+  const form = {
+    classList: { contains: name => name === 'nominee-merge' },
+    dataset: { category: 'retrogame', title: 'A' }, values: { destination: 'B' }
+  };
+  app.listeners.submit({ target: form, preventDefault() {} });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(writes.length, 0);
+  confirmed = true;
+  app.listeners.submit({ target: form, preventDefault() {} });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(writes, [{ url: '/api/nominee', body: { category: 'retrogame', title: 'A', destination: 'B', action: 'merge' } }]);
+  for (const phase of ['proposal', 'presentation']) {
+    review.phase = phase;
+    await vm.runInContext('openNomineeReview()', context);
+    assert.doesNotMatch(app.innerHTML, /class="nominee-merge"/);
+  }
+});
+
 test('nominee cover controls save a Steam ID or reset to automatic lookup', async () => {
   const app = element();
   const elements = {

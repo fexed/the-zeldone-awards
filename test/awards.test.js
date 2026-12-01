@@ -333,6 +333,60 @@ test('organizers can add nominees without changing proposals or votes', async t 
     [{ title: 'New name', votes: 1, percentage: 100, rank: 1 }]);
 });
 
+test('organizer merges voting nominees without exposing results or losing votes', async t => {
+  const { directory, login, post, get } = await setup(t);
+  const organizer = (await login(1)).cookie;
+  const alice = (await login(2)).cookie;
+  const bob = (await login(3)).cookie;
+  const dataPath = path.join(directory, 'awards.json');
+  await post('/api/proposal', { category: 'retrogame', title: 'Source original' }, alice);
+  await post('/api/proposal', { category: 'retrogame', title: 'Destination' }, bob);
+  await post('/api/nominee', { category: 'retrogame', action: 'rename', title: 'Source original', newTitle: 'Source' }, organizer);
+  await post('/api/nominee', { category: 'retrogame', action: 'add', title: 'Unvoted' }, organizer);
+  const merge = (title, destination, cookie = organizer, category = 'retrogame') =>
+    post('/api/nominee', { category, action: 'merge', title, destination }, cookie);
+  assert.equal((await merge('Source', 'Destination')).status, 400);
+  await post('/api/phase', { phase: 'vote' }, organizer);
+  await post('/api/vote', { category: 'retrogame', title: 'Source' }, alice);
+  await post('/api/vote', { category: 'retrogame', title: 'Destination' }, bob);
+  await post('/api/vote', { category: 'retrogame', title: 'Unvoted' }, organizer);
+  await post('/api/vote', { category: 'retrogame', title: 'Destination' }, organizer);
+  const before = JSON.parse(fs.readFileSync(dataPath, 'utf8'));
+  before.nomineeCovers = { retrogame: { 'source original': 'https://images.example.com/source.png', destination: 'https://images.example.com/destination.png' } };
+  fs.writeFileSync(dataPath, JSON.stringify(before));
+  assert.equal((await post('/api/nominee', { category: 'retrogame', action: 'merge', title: 'Source', destination: 'Destination' })).status, 401);
+  assert.equal((await merge('Source', 'Destination', alice)).status, 403);
+  assert.equal((await post('/api/nominee', { category: 'retrogame', action: 'merge', title: 'Source', destination: 'Destination' }, organizer, 'https://attacker.example')).status, 403);
+  for (const [source, target, category] of [
+    ['Source', 'Source', 'retrogame'], ['Missing', 'Destination', 'retrogame'],
+    ['Source', 'Missing', 'retrogame'], ['Source original', 'Destination', 'retrogame'],
+    ['Source', 'Destination', 'speedrun'], ['Source', 'Destination', 'unknown']
+  ]) assert.equal((await merge(source, target, organizer, category)).status, 400);
+  assert.deepEqual(JSON.parse(fs.readFileSync(dataPath, 'utf8')), before);
+  const result = await merge('Source', 'Destination');
+  assert.equal(result.status, 200);
+  assert.deepEqual(result.body, { candidates: ['Destination', 'Unvoted'] });
+  let stored = JSON.parse(fs.readFileSync(dataPath, 'utf8'));
+  assert.deepEqual(stored.proposals, before.proposals);
+  assert.deepEqual(stored.votes.retrogame, {
+    'telegram:account-1': 'Destination', 'telegram:account-2': 'Destination', 'telegram:account-3': 'Destination'
+  });
+  assert.deepEqual(stored.nomineeCovers.retrogame, { destination: 'https://images.example.com/destination.png' });
+  assert.equal((await merge('Source', 'Destination')).status, 400);
+  assert.equal((await merge('Unvoted', 'Destination')).status, 200);
+  stored = JSON.parse(fs.readFileSync(dataPath, 'utf8'));
+  assert.equal(Object.keys(stored.votes.retrogame).length, 3);
+  assert.equal((await get('/api/state', alice)).body.categories.find(item => item.id === 'retrogame').vote, 'Destination');
+  const review = (await get('/api/nominees', organizer)).body;
+  assert.deepEqual(review.categories.find(item => item.id === 'retrogame').candidates, ['Destination']);
+  assert.ok(!JSON.stringify(review).includes('"votes"'));
+  assert.equal((await post('/api/vote', { category: 'retrogame', title: 'Source original' }, alice)).status, 200);
+  await post('/api/phase', { phase: 'presentation' }, organizer);
+  assert.equal((await merge('Destination', 'Unvoted')).status, 400);
+  assert.deepEqual((await post('/api/reveal', { category: 'retrogame', stage: 'winner' }, organizer)).body.winners,
+    [{ title: 'Destination', votes: 3, percentage: 100, rank: 1 }]);
+});
+
 test('title variants merge conservatively and resolve votes against nominees', async t => {
   const { directory, login, post, get } = await setup(t);
   const organizer = (await login(1)).cookie;

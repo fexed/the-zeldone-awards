@@ -100,11 +100,12 @@ function render() {
 function renderNomineeReview() {
   const locked = nomineeReview.phase === 'presentation';
   const canRemove = nomineeReview.phase === 'proposal';
-  app.innerHTML = `<section class="content nominee-review"><div class="section-top"><div><div class="eyebrow">HOST CONTROLS</div><h2>Review nominees</h2><p>${locked ? 'Nominees are locked during the presentation.' : canRemove ? 'Add, rename or remove nominees before voting begins.' : 'Add or rename nominees while voting is open. Removals are locked.'}</p></div><button class="outline" id="back-from-nominees">Back</button></div>
+  app.innerHTML = `<section class="content nominee-review"><div class="section-top"><div><div class="eyebrow">HOST CONTROLS</div><h2>Review nominees</h2><p>${locked ? 'Nominees are locked during the presentation.' : canRemove ? 'Add, rename or remove nominees before voting begins.' : 'Add or rename nominees, or merge duplicates while voting is open.'}</p></div><button class="outline" id="back-from-nominees">Back</button></div>
     ${nomineeReview.categories.map(category => `<section class="review-category"><h3>${escapeHtml(category.name)}</h3>${category.candidates.length ? category.candidates.map(title => {
       const coverOverride = category.coverOverrides?.[title] ?? '';
       return `<div class="nominee-entry"><form class="nominee-edit" data-category="${escapeHtml(category.id)}" data-title="${escapeHtml(title)}">${coverMarkup(title, 'review-cover', coverOverride)}<input name="title" value="${escapeHtml(title)}" maxlength="120" aria-label="Nominee in ${escapeHtml(category.name)}" required ${locked ? 'disabled' : ''}><button class="outline" ${locked ? 'disabled' : ''}>Rename</button><button type="button" class="outline remove-nominee" ${canRemove ? '' : 'disabled'}>Remove</button></form>
-        <form class="nominee-cover-form" data-category="${escapeHtml(category.id)}" data-title="${escapeHtml(title)}"><label>Voting cover <input name="identifier" value="${escapeHtml(coverOverride)}" placeholder="Steam ID or direct HTTPS image URL" aria-label="Steam app ID, store link or image URL for ${escapeHtml(title)}" required ${locked ? 'disabled' : ''}></label><button class="outline" ${locked ? 'disabled' : ''}>Set cover</button><button type="button" class="outline clear-cover" ${!coverOverride || locked ? 'disabled' : ''}>Use automatic</button></form></div>`;
+        <form class="nominee-cover-form" data-category="${escapeHtml(category.id)}" data-title="${escapeHtml(title)}"><label>Voting cover <input name="identifier" value="${escapeHtml(coverOverride)}" placeholder="Steam ID or direct HTTPS image URL" aria-label="Steam app ID, store link or image URL for ${escapeHtml(title)}" required ${locked ? 'disabled' : ''}></label><button class="outline" ${locked ? 'disabled' : ''}>Set cover</button><button type="button" class="outline clear-cover" ${!coverOverride || locked ? 'disabled' : ''}>Use automatic</button></form>
+        ${nomineeReview.phase === 'vote' && category.candidates.length > 1 ? `<form class="nominee-merge" data-category="${escapeHtml(category.id)}" data-title="${escapeHtml(title)}"><label>Merge into <select name="destination" aria-label="Merge ${escapeHtml(title)} into" required><option value="">Choose nominee</option>${category.candidates.filter(other => other !== title).map(other => `<option value="${escapeHtml(other)}">${escapeHtml(other)}</option>`).join('')}</select></label><button class="outline">Merge duplicate</button></form>` : ''}</div>`;
     }).join('') : '<p>No nominees yet.</p>'}<form class="nominee-add" data-category="${escapeHtml(category.id)}"><input name="title" maxlength="120" placeholder="Nominee name" aria-label="Add nominee in ${escapeHtml(category.name)}" required ${locked ? 'disabled' : ''}><button class="outline" ${locked ? 'disabled' : ''}>Add nominee</button></form></section>`).join('')}</section>`;
   loadCovers();
 }
@@ -252,6 +253,14 @@ app.addEventListener('submit', event => {
   event.preventDefault();
   const form = event.target;
   run(async () => {
+    if (form.classList.contains('nominee-merge')) {
+      const destination = new FormData(form).get('destination');
+      if (!confirm(`Merge ${form.dataset.title} into ${destination}? The source will be removed and its votes transferred.`)) return;
+      await api('/api/nominee', { category: form.dataset.category, title: form.dataset.title, destination, action: 'merge' });
+      await openNomineeReview();
+      notify('Nominees merged.');
+      return;
+    }
     if (form.classList.contains('nominee-add')) {
       await api('/api/nominee', { category: form.dataset.category, title: new FormData(form).get('title'), action: 'add' });
       await openNomineeReview();
