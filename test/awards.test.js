@@ -355,7 +355,9 @@ test('organizer merges voting nominees without exposing results or losing votes'
   before.votes.retrogame['telegram:account-2'] = 'Source original';
   before.nomineeCovers = { retrogame: { 'source original': 'https://images.example.com/source.png', destination: 'https://images.example.com/destination.png' } };
   fs.writeFileSync(dataPath, JSON.stringify(before));
-  assert.equal((await get('/api/nominees', organizer)).body.categories.find(item => item.id === 'retrogame').totalVotes, 3);
+  const beforeReview = (await get('/api/nominees', organizer)).body;
+  assert.equal(beforeReview.categories.find(item => item.id === 'retrogame').totalVotes, 3);
+  assert.equal(beforeReview.totalVoters, 3);
   assert.equal((await post('/api/nominee', { category: 'retrogame', action: 'merge', title: 'Source', destination: 'Destination' })).status, 401);
   assert.equal((await merge('Source', 'Destination', alice)).status, 403);
   assert.equal((await post('/api/nominee', { category: 'retrogame', action: 'merge', title: 'Source', destination: 'Destination' }, organizer, 'https://attacker.example')).status, 403);
@@ -382,6 +384,7 @@ test('organizer merges voting nominees without exposing results or losing votes'
   const review = (await get('/api/nominees', organizer)).body;
   assert.deepEqual(review.categories.find(item => item.id === 'retrogame').candidates, ['Destination']);
   assert.equal(review.categories.find(item => item.id === 'retrogame').totalVotes, 3);
+  assert.equal(review.totalVoters, 3);
   assert.ok(!JSON.stringify(review).includes('"votes"'));
   assert.equal((await post('/api/vote', { category: 'retrogame', title: 'Source original' }, alice)).status, 200);
   await post('/api/phase', { phase: 'presentation' }, organizer);
@@ -394,9 +397,11 @@ test('nominee review totals only valid votes without exposing individual results
   const { directory, login, get, post } = await setup(t);
   const organizer = (await login(1)).cookie;
   const member = (await login(2)).cookie;
+  assert.equal((await get('/api/nominees', organizer)).body.totalVoters, 0);
   const data = {
     phase: 'vote',
     proposals: { retrogame: { 'telegram:account-2': 'Original', 'telegram:account-3': 'Other' } },
+    manualNominees: { speedrun: ['Run'] },
     nomineeOverrides: { retrogame: { original: 'Merged', removed: null } },
     votes: {
       retrogame: {
@@ -404,7 +409,9 @@ test('nominee review totals only valid votes without exposing individual results
         'telegram:account-3': 'Other', 'telegram:account-4': 'Missing',
         'telegram:account-5': 'Removed', 'telegram:account-6': null,
         'telegram:account-7': '', 'telegram:': 'Other', 'member:fake': 'Other'
-      }
+      },
+      speedrun: { 'telegram:account-1': 'Run', 'telegram:account-4': 'Run', 'telegram:account-8': 'Missing' },
+      accessibility: { 'telegram:account-9': 'Old category' }
     }
   };
   fs.writeFileSync(path.join(directory, 'awards.json'), JSON.stringify(data));
@@ -415,10 +422,13 @@ test('nominee review totals only valid votes without exposing individual results
   assert.deepEqual(category, {
     id: 'retrogame', name: 'Best Retrogame', candidates: ['Merged', 'Other'], totalVotes: 3, coverOverrides: {}
   });
-  assert.equal(review.categories.find(item => item.id === 'speedrun').totalVotes, 0);
+  assert.equal(review.categories.find(item => item.id === 'roguelike').totalVotes, 0);
+  assert.equal(review.categories.find(item => item.id === 'speedrun').totalVotes, 2);
+  assert.equal(review.totalVoters, 4);
   const publicState = (await get('/api/state', member)).body;
   assert.ok(!JSON.stringify(publicState).includes('totalVotes'));
-  assert.ok(!JSON.stringify(review).match(/"votes"|"winner"|"results"|"percentage"/));
+  assert.ok(!JSON.stringify(publicState).includes('totalVoters'));
+  assert.ok(!JSON.stringify(review).match(/"votes"|"winner"|"results"|"percentage"|telegram:account/));
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(directory, 'awards.json'), 'utf8')), data);
   await post('/api/phase', { phase: 'presentation' }, organizer);
   const reveal = (await post('/api/reveal', { category: 'retrogame', stage: 'winner' }, organizer)).body;

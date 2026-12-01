@@ -154,14 +154,14 @@ function validVotes(data, category) {
     if (!member.startsWith('telegram:') || member.length === 'telegram:'.length ||
         typeof vote !== 'string' || !key(vote)) return [];
     const candidate = findCandidate(data, category, vote);
-    return candidate ? [candidate] : [];
+    return candidate ? [{ member, candidate }] : [];
   });
 }
 function results(data, category) {
   const titles = candidates(data, category);
   const counts = new Map(titles.map(title => [key(title), 0]));
   const votes = validVotes(data, category);
-  for (const candidate of votes) {
+  for (const { candidate } of votes) {
     counts.set(key(candidate), counts.get(key(candidate)) + 1);
   }
   const total = votes.length;
@@ -272,10 +272,16 @@ async function handle(req, res) {
         if (!user) return send(res, 401, { error: 'Sign in with Telegram first.' });
         if (!user.organizer) return send(res, 403, { error: 'Only an organizer can review nominees.' });
         const data = load();
-        return send(res, 200, { phase: data.phase, categories: categories.map(category => ({
-          id: category.id, name: category.name, candidates: candidates(data, category.id), totalVotes: validVotes(data, category.id).length,
-          coverOverrides: nomineeCoverMap(data, category.id)
-        })) });
+        const voters = new Set();
+        const reviewCategories = categories.map(category => {
+          const votes = validVotes(data, category.id);
+          for (const { member } of votes) voters.add(member);
+          return {
+            id: category.id, name: category.name, candidates: candidates(data, category.id), totalVotes: votes.length,
+            coverOverrides: nomineeCoverMap(data, category.id)
+          };
+        });
+        return send(res, 200, { phase: data.phase, totalVoters: voters.size, categories: reviewCategories });
       }
       if (req.method !== 'POST') return send(res, 404, { error: 'Not found.' });
       if (req.headers.origin !== auth.origin) return send(res, 403, { error: 'Request origin is not allowed.' });

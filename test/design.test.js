@@ -117,7 +117,7 @@ test('voting uses accessible nominee cards and organizer review hides results', 
     }]
   };
   const review = {
-    phase: 'vote', categories: [{
+    phase: 'vote', totalVoters: 2, categories: [{
       id: 'retrogame', name: 'Best Retrogame', candidates: ['Game A', 'Game B'], totalVotes: 3,
       coverOverrides: { 'Game A': 456, 'Game B': 'https://images.example.com/game.webp?size=large' }
     }]
@@ -144,6 +144,8 @@ test('voting uses accessible nominee cards and organizer review hides results', 
   await vm.runInContext('openNomineeReview()', context);
   const reviewHtml = elements['#app'].innerHTML;
   assert.match(reviewHtml, /Review nominees/);
+  assert.match(reviewHtml, /Total unique voters: 2/);
+  assert.ok(reviewHtml.indexOf('Total unique voters: 2') < reviewHtml.indexOf('Total votes: 3'));
   assert.match(reviewHtml, /<p class="category-vote-total">Total votes: 3<\/p>/);
   assert.match(reviewHtml, /class="nominee-add" data-category="retrogame"/);
   assert.match(reviewHtml, /aria-label="Add nominee in Best Retrogame" required/);
