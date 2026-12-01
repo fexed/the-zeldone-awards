@@ -149,15 +149,22 @@ function nomineeCoverMap(data, category) {
     .filter(([, id]) => id !== null));
 }
 function categoryExists(id) { return categories.some(category => category.id === id); }
+function validVotes(data, category) {
+  return Object.entries(data.votes[category] || {}).flatMap(([member, vote]) => {
+    if (!member.startsWith('telegram:') || member.length === 'telegram:'.length ||
+        typeof vote !== 'string' || !key(vote)) return [];
+    const candidate = findCandidate(data, category, vote);
+    return candidate ? [candidate] : [];
+  });
+}
 function results(data, category) {
   const titles = candidates(data, category);
   const counts = new Map(titles.map(title => [key(title), 0]));
-  for (const [member, vote] of Object.entries(data.votes[category] || {})) {
-    if (!member.startsWith('telegram:')) continue;
-    const candidate = findCandidate(data, category, vote);
-    if (candidate) counts.set(key(candidate), counts.get(key(candidate)) + 1);
+  const votes = validVotes(data, category);
+  for (const candidate of votes) {
+    counts.set(key(candidate), counts.get(key(candidate)) + 1);
   }
-  const total = [...counts.values()].reduce((sum, count) => sum + count, 0);
+  const total = votes.length;
   const ranked = titles.map(title => ({ title, votes: counts.get(key(title)) }))
     .filter(item => item.votes > 0)
     .sort((a, b) => b.votes - a.votes || a.title.localeCompare(b.title));
@@ -266,7 +273,7 @@ async function handle(req, res) {
         if (!user.organizer) return send(res, 403, { error: 'Only an organizer can review nominees.' });
         const data = load();
         return send(res, 200, { phase: data.phase, categories: categories.map(category => ({
-          id: category.id, name: category.name, candidates: candidates(data, category.id),
+          id: category.id, name: category.name, candidates: candidates(data, category.id), totalVotes: validVotes(data, category.id).length,
           coverOverrides: nomineeCoverMap(data, category.id)
         })) });
       }

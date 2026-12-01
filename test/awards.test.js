@@ -352,8 +352,10 @@ test('organizer merges voting nominees without exposing results or losing votes'
   await post('/api/vote', { category: 'retrogame', title: 'Unvoted' }, organizer);
   await post('/api/vote', { category: 'retrogame', title: 'Destination' }, organizer);
   const before = JSON.parse(fs.readFileSync(dataPath, 'utf8'));
+  before.votes.retrogame['telegram:account-2'] = 'Source original';
   before.nomineeCovers = { retrogame: { 'source original': 'https://images.example.com/source.png', destination: 'https://images.example.com/destination.png' } };
   fs.writeFileSync(dataPath, JSON.stringify(before));
+  assert.equal((await get('/api/nominees', organizer)).body.categories.find(item => item.id === 'retrogame').totalVotes, 3);
   assert.equal((await post('/api/nominee', { category: 'retrogame', action: 'merge', title: 'Source', destination: 'Destination' })).status, 401);
   assert.equal((await merge('Source', 'Destination', alice)).status, 403);
   assert.equal((await post('/api/nominee', { category: 'retrogame', action: 'merge', title: 'Source', destination: 'Destination' }, organizer, 'https://attacker.example')).status, 403);
@@ -379,12 +381,48 @@ test('organizer merges voting nominees without exposing results or losing votes'
   assert.equal((await get('/api/state', alice)).body.categories.find(item => item.id === 'retrogame').vote, 'Destination');
   const review = (await get('/api/nominees', organizer)).body;
   assert.deepEqual(review.categories.find(item => item.id === 'retrogame').candidates, ['Destination']);
+  assert.equal(review.categories.find(item => item.id === 'retrogame').totalVotes, 3);
   assert.ok(!JSON.stringify(review).includes('"votes"'));
   assert.equal((await post('/api/vote', { category: 'retrogame', title: 'Source original' }, alice)).status, 200);
   await post('/api/phase', { phase: 'presentation' }, organizer);
   assert.equal((await merge('Destination', 'Unvoted')).status, 400);
   assert.deepEqual((await post('/api/reveal', { category: 'retrogame', stage: 'winner' }, organizer)).body.winners,
     [{ title: 'Destination', votes: 3, percentage: 100, rank: 1 }]);
+});
+
+test('nominee review totals only valid votes without exposing individual results', async t => {
+  const { directory, login, get, post } = await setup(t);
+  const organizer = (await login(1)).cookie;
+  const member = (await login(2)).cookie;
+  const data = {
+    phase: 'vote',
+    proposals: { retrogame: { 'telegram:account-2': 'Original', 'telegram:account-3': 'Other' } },
+    nomineeOverrides: { retrogame: { original: 'Merged', removed: null } },
+    votes: {
+      retrogame: {
+        'telegram:account-1': 'Original', 'telegram:account-2': 'Merged',
+        'telegram:account-3': 'Other', 'telegram:account-4': 'Missing',
+        'telegram:account-5': 'Removed', 'telegram:account-6': null,
+        'telegram:account-7': '', 'telegram:': 'Other', 'member:fake': 'Other'
+      }
+    }
+  };
+  fs.writeFileSync(path.join(directory, 'awards.json'), JSON.stringify(data));
+  assert.equal((await get('/api/nominees')).status, 401);
+  assert.equal((await get('/api/nominees', member)).status, 403);
+  const review = (await get('/api/nominees', organizer)).body;
+  const category = review.categories.find(item => item.id === 'retrogame');
+  assert.deepEqual(category, {
+    id: 'retrogame', name: 'Best Retrogame', candidates: ['Merged', 'Other'], totalVotes: 3, coverOverrides: {}
+  });
+  assert.equal(review.categories.find(item => item.id === 'speedrun').totalVotes, 0);
+  const publicState = (await get('/api/state', member)).body;
+  assert.ok(!JSON.stringify(publicState).includes('totalVotes'));
+  assert.ok(!JSON.stringify(review).match(/"votes"|"winner"|"results"|"percentage"/));
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(directory, 'awards.json'), 'utf8')), data);
+  await post('/api/phase', { phase: 'presentation' }, organizer);
+  const reveal = (await post('/api/reveal', { category: 'retrogame', stage: 'winner' }, organizer)).body;
+  assert.equal(reveal.results.reduce((sum, item) => sum + item.votes, 0), category.totalVotes);
 });
 
 test('title variants merge conservatively and resolve votes against nominees', async t => {
